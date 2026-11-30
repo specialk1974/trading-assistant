@@ -49,7 +49,7 @@ class Report:
 def fetch(ticker: str, timeframe: str = "1D") -> pd.DataFrame:
     import yfinance as yf
     interval, period = TIMEFRAMES[timeframe]
-    df = yf.Ticker(ticker).history(period=period, interval=interval, auto_adjust=True)
+    df = yf.Ticker(ticker).history(period=period, interval=interval, auto_adjust=True, timeout=15)
     if df.empty:
         raise ValueError(f"No price data for {ticker} on {timeframe}.")
     return df[["Open", "High", "Low", "Close", "Volume"]].dropna()

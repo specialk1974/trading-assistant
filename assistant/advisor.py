@@ -106,7 +106,7 @@ class ClaudeProvider:
                 {"type": "text", "text": m["content"]}]
 
     def stream(self, system: str, messages: list[dict], on_text: Callable[[str], None],
-               search: bool = True) -> str:
+               search: bool = True, fast: bool = False) -> str:
         last = len(messages) - 1
         turn = [{"role": m["role"], "content": self._content(m, i == last)} for i, m in enumerate(messages)]
         full: list[str] = []
@@ -116,7 +116,7 @@ class ClaudeProvider:
                 model=CLAUDE_MODEL,
                 max_tokens=16000,
                 system=system,
-                output_config={"effort": "medium"},
+                output_config={"effort": "low" if fast else "medium"},
                 betas=["server-side-fallback-2026-07-01"],
                 fallbacks="default",
                 messages=turn,
@@ -140,8 +140,10 @@ class GeminiProvider:
 
     def __init__(self, api_key: str, model: str = GEMINI_MODEL):
         from google import genai
-        self.client = genai.Client(api_key=api_key)
+        from google.genai import types
+        self.client = genai.Client(api_key=api_key, http_options=types.HttpOptions(timeout=90_000))
         self.model = model or GEMINI_MODEL
+        self._thinking_ok = True  # switched off if a model rejects the thinking setting
 
     def _backups(self) -> list[str]:
         """Other free text+vision models to fall back to, newest first (cached)."""
@@ -158,7 +160,7 @@ class GeminiProvider:
         return self._backup_list
 
     def stream(self, system: str, messages: list[dict], on_text: Callable[[str], None],
-               search: bool = True) -> str:
+               search: bool = True, fast: bool = False) -> str:
         import time
         from google.genai import types
         contents = []
@@ -168,7 +170,13 @@ class GeminiProvider:
             if i == last and m.get("image"):
                 parts.insert(0, types.Part.from_bytes(data=m["image"], mime_type="image/jpeg"))
             contents.append(types.Content(role="user" if m["role"] == "user" else "model", parts=parts))
-        config = types.GenerateContentConfig(system_instruction=system)
+        def make_config():
+            if not self._thinking_ok:
+                return types.GenerateContentConfig(system_instruction=system)
+            # less "thinking" = much faster answers; quick reads need almost none
+            return types.GenerateContentConfig(
+                system_instruction=system,
+                thinking_config=types.ThinkingConfig(thinking_level="minimal" if fast else "low"))
 
         models = [self.model]
         last_err = None
@@ -179,7 +187,7 @@ class GeminiProvider:
                 full: list[str] = []
                 try:
                     for chunk in self.client.models.generate_content_stream(
-                            model=model, contents=contents, config=config):
+                            model=model, contents=contents, config=make_config()):
                         if chunk.text:
                             full.append(chunk.text)
                             on_text(chunk.text)
@@ -190,10 +198,13 @@ class GeminiProvider:
                     if full:  # failed mid-answer: don't repeat what was already shown
                         raise
                     last_err, msg = e, str(e)
+                    if self._thinking_ok and ("400" in msg or "INVALID_ARGUMENT" in msg) and "think" in msg.lower():
+                        self._thinking_ok = False  # this model doesn't take the setting: retry without it
+                        continue
                     busy = any(k in msg for k in ("503", "500", "UNAVAILABLE", "overloaded", "high demand",
                                                   "INTERNAL", "timed out", "Timeout"))
-                    if busy and attempt < 2:
-                        time.sleep(3 * (attempt + 1))
+                    if busy and attempt == 0:
+                        time.sleep(2)  # one quick retry, then move on to a backup model
                         continue
                     if busy or "429" in msg or "RESOURCE_EXHAUSTED" in msg or "404" in msg \
                             or "not found" in msg.lower():
@@ -262,7 +273,7 @@ class Conversation:
                 '"price": current price as a number or null, "platform": app name}. '
                 "Use null for anything you can't see."}]
         text = self.provider.stream("You read trading screenshots and reply with JSON only.", msg,
-                                    lambda t: None, search=False)
+                                    lambda t: None, search=False, fast=True)
         import re
         m = re.search(r"\{.*\}", text, re.S)
         try:

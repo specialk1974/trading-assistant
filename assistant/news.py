@@ -30,7 +30,7 @@ def google_news(query: str, days: int = 3, limit: int = 12) -> list[dict]:
     q = urllib.parse.quote(f"{query} when:{days}d")
     url = f"https://news.google.com/rss/search?q={q}&hl=en-US&gl=US&ceid=US:en"
     req = urllib.request.Request(url, headers=UA)
-    with urllib.request.urlopen(req, timeout=10) as r:
+    with urllib.request.urlopen(req, timeout=6) as r:
         root = ET.fromstring(r.read())
     out = []
     for item in root.iter("item"):

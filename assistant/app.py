@@ -14,7 +14,7 @@ import tkinter as tk
 from tkinter import ttk
 from tkinter.scrolledtext import ScrolledText
 
-from . import advisor, capture, instrument, settings, strategies, updater
+from . import advisor, capture, instrument, news, settings, strategies, updater
 from .version import APP_VERSION
 
 TITLE = "Trading Assistant"
@@ -454,31 +454,49 @@ class Panel(tk.Tk):
     def _analyse_image(self, img: bytes):
         self._say("you", "\nScan my screen and analyse the chart\n")
         tf_now = self.timeframe.get()
+        title_inst = instrument.detect(self._last_title) if self._last_title else None
 
         def job():
-            self.q.put(("sys", "Reading your chart…\n"))
+            import time
+            from concurrent.futures import ThreadPoolExecutor
+            t0 = time.time()
             convo = self._conversation()
-            seen = convo.identify(img)
-            inst = instrument.detect(str(seen.get("symbol") or "")) or self._current()
-            tf = closest_timeframe(seen.get("timeframe")) or tf_now
+            inst, tf = title_inst, tf_now
+            if inst:  # window title already says what it is: skip the extra AI call
+                self.q.put(("sys", f"Chart: {inst.describe()}\n"))
+            else:
+                self.q.put(("sys", "Reading your chart…\n"))
+                seen = convo.identify(img)
+                inst = instrument.detect(str(seen.get("symbol") or "")) or self._current()
+                tf = closest_timeframe(seen.get("timeframe")) or tf_now
+                label = inst.describe() if inst else str(seen.get("symbol") or "unknown instrument")
+                self.q.put(("sys", f"I see: {label}, {seen.get('timeframe') or '?'} chart"
+                                   + (f", price {seen['price']}" if seen.get("price") else "") + "\n"))
             self.q.put(("set_symbol", (inst.symbol if inst else None, tf)))
-            label = inst.describe() if inst else str(seen.get("symbol") or "unknown instrument")
-            self.q.put(("sys", f"I see: {label}, {seen.get('timeframe') or '?'} chart"
-                               + (f", price {seen['price']}" if seen.get("price") else "")
-                               + (f" on {seen['platform']}" if seen.get("platform") else "") + "\n"))
+
             report = None
             if inst:
+                self.q.put(("sys", f"Running strategies and fetching news…\n"))
+                pool = ThreadPoolExecutor(2)  # price data and headlines at the same time
+                rep_f = pool.submit(strategies.run, inst, tf)
+                news_f = None if convo.provider.has_web_search else pool.submit(news.headlines, inst)
                 try:
-                    self.q.put(("sys", f"Running strategies on {tf} price data…\n"))
-                    rep = strategies.run(inst, tf)
+                    rep = rep_f.result(timeout=30)
                     report = rep.to_dict()
                     self.q.put(("sys", f"Strategy score {rep.score:+d}/6\n"))
                     self._signals(rep.signals)
-                    self.q.put(("sys", "Combining with your chart and the news…\n\n"))
                 except Exception as e:
-                    self.q.put(("sys", f"(No price data: {e}. Using the screenshot only.)\n\n"))
+                    msg = "took too long" if type(e).__name__ == "TimeoutError" else str(e)
+                    self.q.put(("sys", f"(No price data: {msg}. Using the screenshot only.)\n"))
+                if news_f:
+                    try:
+                        news_f.result(timeout=15)
+                    except Exception:
+                        pass  # analyse() copes without headlines
+                pool.shutdown(wait=False)
+            self.q.put(("sys", f"Writing the analysis… ({time.time() - t0:.0f}s so far)\n\n"))
             convo.analyse(inst, tf, report, lambda t: self.q.put(("ai", t)), image=img)
-            self.q.put(("ai", "\n"))
+            self.q.put(("sys", f"\n(Done in {time.time() - t0:.0f}s)\n"))
 
         self._start(job)
 

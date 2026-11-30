@@ -1,8 +1,8 @@
 {
- "version": "1.3.1",
- "notes": "Retries automatically when Google's free AI is busy, with backup models.",
- "url": "https://raw.githubusercontent.com/specialk1974/trading-assistant/main/releases/app-1.3.1.zip",
- "sha256": "968d0c630c5ad0a688efca432761f287e4c482e3c71cf1d3eaf3a28d903d6537",
+ "version": "1.3.2",
+ "notes": "Faster chart scans: skips extra steps, fetches prices and news at the same time.",
+ "url": "https://raw.githubusercontent.com/specialk1974/trading-assistant/main/releases/app-1.3.2.zip",
+ "sha256": "ff356b2552cb9d881fc60f91c59c09584742f9ebb0c5f46067ffceac5d2e01bf",
  "min_runtime": 1,
  "download_page": "https://github.com/specialk1974/trading-assistant/releases/latest"
 }

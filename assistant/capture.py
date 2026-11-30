@@ -4,7 +4,7 @@ from __future__ import annotations
 import io
 import sys
 
-MAX_SIDE = 1800  # downscale big screens: cheaper and within model limits
+MAX_SIDE = 1400  # downscale big screens: cheaper and within model limits
 
 
 def foreground_rect():
@@ -44,5 +44,5 @@ def grab(rect=None) -> bytes:
     if scale < 1:
         img = img.resize((int(img.width * scale), int(img.height * scale)))
     buf = io.BytesIO()
-    img.save(buf, "JPEG", quality=85)
+    img.save(buf, "JPEG", quality=80)
     return buf.getvalue()

@@ -69,6 +69,15 @@ averages, RSI/MACD if shown, candlestick patterns) and combine that with the str
 Add a "WHAT I SEE ON YOUR CHART" section (2-4 lines) right after the PLAN. If the screenshot and
 the report disagree on price (e.g. CFD vs futures), prefer the screen's prices for the plan and say so.
 
+MEMECOINS: When the trader is on a memecoin app (Axiom, pump.fun, FOMO), there is usually no
+strategy report; work from the screenshot. Treat it as extremely high risk. In the PLAN use market
+cap levels (e.g. "entry around $85k MC") alongside price. Check and mention: liquidity vs market
+cap, top-10 holder and dev/creator share, bundled or sniper wallets if shown, volume trend, age,
+bonding-curve progress (pump.fun), and chart structure (pump-and-dump spikes, higher lows,
+volume dry-up). Say plainly when it looks like a likely rug or exit-liquidity setup, and suggest
+small sizing and taking initial profit early. Skip the news section unless something relevant
+appears in headlines.
+
 CHAT MODE: Use the layout above only for a full analysis request (a message containing a
 strategy report). For any other message, the trader is chatting with you in a small side
 panel: answer conversationally in a few short lines, plain text, no markdown headings.
@@ -253,17 +262,18 @@ class Conversation:
         return "\n\nRECENT HEADLINES:\n" + news.as_text(news.headlines(inst))
 
     def analyse(self, inst, timeframe: str, report: dict | None, on_text: Callable[[str], None],
-                image: bytes | None = None) -> str:
+                image: bytes | None = None, context: str = "") -> str:
         now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
         rep = (json.dumps(report, indent=1, default=str) if report
                else "(price data unavailable: analyse from the screenshot only)")
         prompt = (f"FULL ANALYSIS REQUEST\nInstrument: {inst.describe() if inst else 'read it from the screenshot'}\n"
                   f"Timeframe: {timeframe}\nCurrent time: {now}\n"
                   + ("A screenshot of the trader's chart is attached.\n" if image else "")
+                  + (f"App: {context}\n" if context else "")
                   + f"\nStrategy report:\n{rep}" + self._headlines(inst, force=True))
         return self._send(prompt, on_text, image)
 
-    def identify(self, image: bytes) -> dict:
+    def identify(self, image: bytes, hint: str = "") -> dict:
         """Read symbol / timeframe / price from a screenshot. Not added to the chat history."""
         msg = [{"role": "user", "image": image, "content":
                 "Look at this trading screen. Reply with ONLY a JSON object: "
@@ -271,7 +281,9 @@ class Conversation:
                 '"AAPL 190 C 2026-06-20" for an option), "asset_class": forex|futures|commodity|index|'
                 'stock|option|crypto, "timeframe": chart interval shown (e.g. 5m, 1h, 4h, 1D), '
                 '"price": current price as a number or null, "platform": app name}. '
-                "Use null for anything you can't see."}]
+                "For memecoins use the token ticker as symbol and asset_class crypto, and add "
+                '"market_cap" as text. '
+                "Use null for anything you can't see." + (f" {hint}" if hint else "")}]
         text = self.provider.stream("You read trading screenshots and reply with JSON only.", msg,
                                     lambda t: None, search=False, fast=True)
         import re

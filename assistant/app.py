@@ -14,7 +14,7 @@ import tkinter as tk
 from tkinter import ttk
 from tkinter.scrolledtext import ScrolledText
 
-from . import advisor, capture, instrument, news, settings, strategies, updater
+from . import advisor, apps, capture, instrument, news, settings, strategies, updater
 from .version import APP_VERSION
 
 TITLE = "Trading Assistant"
@@ -54,6 +54,9 @@ class Panel(tk.Tk):
         self.timeframe = tk.StringVar(value="1D")
         self.auto = tk.BooleanVar(value=True)
         self.status = tk.StringVar(value="Watching the active window…")
+        self.app_name = tk.StringVar(value=self.cfg.get("trading_app", apps.AUTO))
+        if self.app_name.get() not in apps.NAMES:
+            self.app_name.set(apps.AUTO)
         self._build()
         self.symbol.trace_add("write", lambda *_: self._update_kind())
         self.after(1000, self._poll_window)
@@ -147,6 +150,16 @@ class Panel(tk.Tk):
         self.timeframe.trace_add("write", lambda *_: self._paint_timeframes())
         self._paint_timeframes()
         ttk.Checkbutton(tf, text="Auto-detect", variable=self.auto).pack(side="right")
+        approw = tk.Frame(card, bg=C["card"])
+        approw.pack(fill="x", padx=12, pady=(2, 4))
+        tk.Label(approw, text="App", bg=C["card"], fg=C["muted"], font=(FONT, 9)).pack(side="left")
+        om = tk.OptionMenu(approw, self.app_name, *apps.NAMES, command=lambda _: self._app_changed())
+        om.config(bg=C["field"], fg=C["text"], activebackground=C["line"], activeforeground=C["text"],
+                  relief="flat", bd=0, highlightthickness=0, font=(FONT, 9, "bold"), padx=10, pady=3,
+                  cursor="hand2", width=12, anchor="w")
+        om["menu"].config(bg=C["field"], fg=C["text"], activebackground=C["accent"], activeforeground="#fff",
+                          bd=0, font=(FONT, 10))
+        om.pack(side="left", padx=(8, 0))
         ttk.Label(card, textvariable=self.status, style="Muted.TLabel", wraplength=WIDTH - 50).pack(
             anchor="w", padx=12, pady=(0, 10))
 
@@ -240,6 +253,17 @@ class Panel(tk.Tk):
                 self.q.put(("update_failed", str(e)))
         threading.Thread(target=work, daemon=True).start()
 
+    def _app_changed(self):
+        name = self.app_name.get()
+        self.cfg["trading_app"] = name
+        settings.save(self.cfg)
+        self._last_title, self._last_rect = "", None
+        self._update_kind()
+        if name == apps.AUTO:
+            self.status.set("Watching the active window…")
+        else:
+            self.status.set(f"Scans will look for your {name} window.")
+
     def _paint_timeframes(self):
         for t, b in self.tf_buttons.items():
             on = t == self.timeframe.get()
@@ -317,12 +341,20 @@ class Panel(tk.Tk):
 
     def _update_kind(self):
         inst = self._current()
+        app = apps.get(self.app_name.get())
+        if app and app["kind"] == "memecoin":
+            self.kind.set("MEMECOIN")
+            self.badge.config(bg="#a855f7")
+            return
         self.kind.set(inst.asset_class.upper() if inst else "UNKNOWN")
         self.badge.config(bg=BADGE.get(inst.asset_class, C["line"]) if inst else C["line"])
 
     def _poll_window(self):
         if self.auto.get() and not self.busy:
             title = instrument.active_window_title()
+            chosen = self.app_name.get()
+            if chosen != apps.AUTO and title and not apps.title_matches(chosen, title):
+                title = ""  # ignore windows that aren't the chosen app
             if title and TITLE not in title and "Settings" != title:
                 self._last_rect = capture.foreground_rect() or self._last_rect
             if title and TITLE not in title and title != self._last_title:
@@ -407,6 +439,10 @@ class Panel(tk.Tk):
     def run_analysis(self):
         if self.busy:
             return
+        app = apps.get(self.app_name.get())
+        if app and app["kind"] == "memecoin":
+            self.scan_screen()  # no price feed for memecoins: read the chart instead
+            return
         inst = self._current()
         if not inst:
             self._say("sys", "\nI can't tell what that instrument is. Try EURUSD, XAUUSD, ESZ2026, "
@@ -432,10 +468,18 @@ class Panel(tk.Tk):
         """Hide the panel, screenshot the trading window, then analyse chart + strategies + news."""
         if self.busy:
             return
-        rect = rect or self._last_rect
         was_visible = self.visible
         self.withdraw()
         self.update()
+        app = apps.get(self.app_name.get())
+        if app:  # find the chosen app's window and bring it to the front
+            found, title = capture.find_window(app["match"])
+            if found:
+                rect, self._last_title = found, title
+            elif was_visible:
+                self._say("sys", f"\nI couldn't find an open {self.app_name.get()} window, so I'm scanning "
+                                 "the last window you used.\n")
+        rect = rect or self._last_rect
 
         def shoot():
             try:
@@ -454,7 +498,12 @@ class Panel(tk.Tk):
     def _analyse_image(self, img: bytes):
         self._say("you", "\nScan my screen and analyse the chart\n")
         tf_now = self.timeframe.get()
-        title_inst = instrument.detect(self._last_title) if self._last_title else None
+        app_name = self.app_name.get()
+        app = apps.get(app_name)
+        meme = bool(app and app["kind"] == "memecoin")
+        title_inst = None if meme or not self._last_title else instrument.detect(self._last_title)
+        hint = app["hint"] if app else ""
+        context = f"{app_name}. {hint}" if app else ""
 
         def job():
             import time
@@ -466,13 +515,19 @@ class Panel(tk.Tk):
                 self.q.put(("sys", f"Chart: {inst.describe()}\n"))
             else:
                 self.q.put(("sys", "Reading your chart…\n"))
-                seen = convo.identify(img)
-                inst = instrument.detect(str(seen.get("symbol") or "")) or self._current()
+                seen = convo.identify(img, hint)
+                inst = None if meme else (instrument.detect(str(seen.get("symbol") or "")) or self._current())
                 tf = closest_timeframe(seen.get("timeframe")) or tf_now
                 label = inst.describe() if inst else str(seen.get("symbol") or "unknown instrument")
                 self.q.put(("sys", f"I see: {label}, {seen.get('timeframe') or '?'} chart"
-                                   + (f", price {seen['price']}" if seen.get("price") else "") + "\n"))
-            self.q.put(("set_symbol", (inst.symbol if inst else None, tf)))
+                                   + (f", price {seen['price']}" if seen.get("price") else "")
+                                   + (f", market cap {seen['market_cap']}" if seen.get("market_cap") else "") + "\n"))
+                if meme and seen.get("symbol"):
+                    self.q.put(("set_symbol", (str(seen["symbol"]).upper()[:20], tf)))
+            if not meme:
+                self.q.put(("set_symbol", (inst.symbol if inst else None, tf)))
+            if meme:
+                self.q.put(("sys", "Memecoin: analysing from your screen (no market price feed for these).\n"))
 
             report = None
             if inst:
@@ -495,7 +550,7 @@ class Panel(tk.Tk):
                         pass  # analyse() copes without headlines
                 pool.shutdown(wait=False)
             self.q.put(("sys", f"Writing the analysis… ({time.time() - t0:.0f}s so far)\n\n"))
-            convo.analyse(inst, tf, report, lambda t: self.q.put(("ai", t)), image=img)
+            convo.analyse(inst, tf, report, lambda t: self.q.put(("ai", t)), image=img, context=context)
             self.q.put(("sys", f"\n(Done in {time.time() - t0:.0f}s)\n"))
 
         self._start(job)

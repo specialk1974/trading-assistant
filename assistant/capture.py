@@ -46,3 +46,41 @@ def grab(rect=None) -> bytes:
     buf = io.BytesIO()
     img.save(buf, "JPEG", quality=80)
     return buf.getvalue()
+
+
+def find_window(keywords: list[str]):
+    """Find a visible window whose title contains any keyword, bring it to the front and
+    return (rect, title). Returns (None, "") if none is open. Windows only."""
+    if sys.platform != "win32" or not keywords:
+        return None, ""
+    import ctypes
+    from ctypes import wintypes
+    user32 = ctypes.windll.user32
+    try:
+        user32.SetProcessDPIAware()
+    except Exception:
+        pass
+    found = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def each(hwnd, _):
+        if user32.IsWindowVisible(hwnd):
+            n = user32.GetWindowTextLengthW(hwnd)
+            if n:
+                buf = ctypes.create_unicode_buffer(n + 1)
+                user32.GetWindowTextW(hwnd, buf, n + 1)
+                t = buf.value
+                if "Trading Assistant" not in t and any(k in t.lower() for k in keywords):
+                    found.append((hwnd, t))
+        return True
+
+    user32.EnumWindows(each, 0)  # top-most windows come first
+    if not found:
+        return None, ""
+    hwnd, title = found[0]
+    if user32.IsIconic(hwnd):
+        user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+    user32.SetForegroundWindow(hwnd)
+    r = wintypes.RECT()
+    user32.GetWindowRect(hwnd, ctypes.byref(r))
+    return (r.left, r.top, r.right, r.bottom), title

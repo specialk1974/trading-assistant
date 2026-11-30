@@ -1,0 +1,298 @@
+"""Chat + analysis: strategy signals plus news, one running conversation.
+
+Two AI providers:
+  gemini  FREE. Google Gemini free-tier key. News comes from free Google News / Yahoo headlines
+          that the app fetches itself (Gemini's free tier has no web search).
+  claude  PAID (a few cents per analysis). Claude searches the web itself, so news is deeper.
+"""
+from __future__ import annotations
+
+import json
+from datetime import datetime, timezone
+from typing import Callable
+
+from . import news
+
+CLAUDE_MODEL = "claude-opus-5-5"
+GEMINI_MODEL = "gemini-3.8-flash"  # free-tier Flash model; change in settings if Google renames it
+
+SYSTEM = """You are a trading analyst in a side panel next to a trader's charts. You never place
+trades; you give an opinion the trader can act on or ignore.
+
+You receive: the instrument and its asset class, the chart timeframe, and a JSON report of
+strategy signals computed from recent price data (trend, MA crossover, MACD, RSI, Bollinger,
+breakout), key indicators, support/resistance, ATR, and ATR-based long and short plans.
+For options you also get contract data (IV, bid/ask, days to expiry, open interest).
+
+Do this:
+1. {news_step}
+2. Weigh the technicals against the news. Say where they agree or conflict.
+3. Decide: ENTER LONG, ENTER SHORT, WAIT (say what to wait for), or AVOID.
+   Prefer WAIT or AVOID when signals conflict, a high-impact event is imminent, or reward:risk
+   is under 1.5. For options, remember time decay and IV: a call/put needs the move to happen
+   before expiry and to beat the premium; flag high IV and illiquid contracts (wide spread, low OI).
+4. Use the provided plan levels as a starting point; adjust to real support/resistance if
+   needed and say why. Use the instrument's normal price precision.
+
+Reply in plain text, short and scannable, in exactly this layout:
+
+<INSTRUMENT> | <asset class> | <timeframe>
+VERDICT: <ENTER LONG / ENTER SHORT / WAIT / AVOID>   Confidence: <low/medium/high>
+
+PLAN
+Entry: <price or zone, or trigger e.g. "on a close above X">
+Stop loss: <price>  (<why there>)
+Target 1: <price>   Target 2: <price>
+Reward:risk: <x.x>
+(For options: also the premium to expect, max loss = premium, and an exit-by date.)
+(For WAIT: the levels that would trigger the entry. For AVOID: skip the plan, give the reason.)
+
+TECHNICALS
+- <2-4 lines summarising the signals>
+
+NEWS & EVENTS
+- <headline> (<source>, <date>) -> likely effect
+- Upcoming: <event, if known from the news>
+
+WHAT WOULD CHANGE MY MIND
+- <1-2 lines>
+
+Only state news that appears in your sources, and say if news is thin. Never invent headlines,
+dates or prices. Remind the trader in one short final line that this is an opinion, not
+financial advice, and to size positions so the stop loss risks only a small part of their account.
+
+SCREENSHOTS: When a message includes a screenshot of the trader's screen, read the chart
+yourself: the exact symbol and timeframe, the current price, trend and structure, candlestick
+patterns, any indicators, drawn lines/zones and open positions or orders you can see. Apply
+strategies to what you see (trend/structure, support-resistance, breakout/retest, moving
+averages, RSI/MACD if shown, candlestick patterns) and combine that with the strategy report.
+Add a "WHAT I SEE ON YOUR CHART" section (2-4 lines) right after the PLAN. If the screenshot and
+the report disagree on price (e.g. CFD vs futures), prefer the screen's prices for the plan and say so.
+
+CHAT MODE: Use the layout above only for a full analysis request (a message containing a
+strategy report). For any other message, the trader is chatting with you in a small side
+panel: answer conversationally in a few short lines, plain text, no markdown headings.
+Each chat message starts with a [Panel: ...] note giving the instrument currently on screen;
+use it and the most recent strategy report in the conversation as context. Say plainly when
+you don't know."""
+
+NEWS_STEP_SEARCH = ("Search the web for news from the last 48 hours and scheduled events in the next "
+                    "7 days that could move this instrument: central banks, economic data, earnings "
+                    "(shares), OPEC/inventories/weather (commodities), elections, geopolitics, tariffs. "
+                    "For options, check earnings or events before expiry. Search in chat too when a "
+                    "question needs current news.")
+NEWS_STEP_HEADLINES = ("Use the RECENT HEADLINES block in the message (fetched live from Google News "
+                       "and Yahoo Finance). You cannot browse, so rely only on those headlines and say "
+                       "when they don't cover something. Also use your general knowledge of usual "
+                       "market drivers and regularly scheduled events, labelled as such.")
+
+MAX_MESSAGES = 30  # keep the conversation small
+
+
+class ClaudeProvider:
+    has_web_search = True
+
+    def __init__(self, api_key: str):
+        import anthropic
+        self.client = anthropic.Anthropic(api_key=api_key)
+
+    @staticmethod
+    def _content(m: dict, with_image: bool):
+        if not (with_image and m.get("image")):
+            return m["content"]
+        import base64
+        return [{"type": "image", "source": {"type": "base64", "media_type": "image/jpeg",
+                                             "data": base64.b64encode(m["image"]).decode()}},
+                {"type": "text", "text": m["content"]}]
+
+    def stream(self, system: str, messages: list[dict], on_text: Callable[[str], None],
+               search: bool = True) -> str:
+        last = len(messages) - 1
+        turn = [{"role": m["role"], "content": self._content(m, i == last)} for i, m in enumerate(messages)]
+        full: list[str] = []
+        extra = {"tools": [{"type": "web_search_20260209", "name": "web_search", "max_uses": 8}]} if search else {}
+        for _ in range(5):  # continue if the server pauses a long search turn
+            with self.client.beta.messages.stream(
+                model=CLAUDE_MODEL,
+                max_tokens=16000,
+                system=system,
+                output_config={"effort": "medium"},
+                betas=["server-side-fallback-2026-07-01"],
+                fallbacks="default",
+                messages=turn,
+                **extra,
+            ) as stream:
+                for text in stream.text_stream:
+                    full.append(text)
+                    on_text(text)
+                msg = stream.get_final_message()
+            if msg.stop_reason == "refusal":
+                on_text("\n[The request was declined. Try rephrasing.]\n")
+                break
+            if msg.stop_reason != "pause_turn":
+                break
+            turn.append({"role": "assistant", "content": msg.content})
+        return "".join(full)
+
+
+class GeminiProvider:
+    has_web_search = False
+
+    def __init__(self, api_key: str, model: str = GEMINI_MODEL):
+        from google import genai
+        self.client = genai.Client(api_key=api_key)
+        self.model = model or GEMINI_MODEL
+
+    def _backups(self) -> list[str]:
+        """Other free text+vision models to fall back to, newest first (cached)."""
+        if getattr(self, "_backup_list", None) is None:
+            try:
+                names = [m.name.split("/")[-1] for m in self.client.models.list()]
+            except Exception:
+                names = []
+            bad = ("tts", "live", "image", "audio", "embedding", "transcribe", "translate", "preview-tts")
+            ok = [n for n in names if n.startswith("gemini") and "flash" in n and not any(b in n for b in bad)]
+            full = sorted([n for n in ok if "lite" not in n], reverse=True)
+            lite = sorted([n for n in ok if "lite" in n], reverse=True)
+            self._backup_list = [n for n in full + lite if n != self.model][:4]
+        return self._backup_list
+
+    def stream(self, system: str, messages: list[dict], on_text: Callable[[str], None],
+               search: bool = True) -> str:
+        import time
+        from google.genai import types
+        contents = []
+        last = len(messages) - 1
+        for i, m in enumerate(messages):
+            parts = [types.Part.from_text(text=m["content"])]
+            if i == last and m.get("image"):
+                parts.insert(0, types.Part.from_bytes(data=m["image"], mime_type="image/jpeg"))
+            contents.append(types.Content(role="user" if m["role"] == "user" else "model", parts=parts))
+        config = types.GenerateContentConfig(system_instruction=system)
+
+        models = [self.model]
+        last_err = None
+        i = 0
+        while i < len(models):
+            model = models[i]
+            for attempt in range(3):
+                full: list[str] = []
+                try:
+                    for chunk in self.client.models.generate_content_stream(
+                            model=model, contents=contents, config=config):
+                        if chunk.text:
+                            full.append(chunk.text)
+                            on_text(chunk.text)
+                    if model != self.model:
+                        self.model = model  # stick with the model that worked
+                    return "".join(full)
+                except Exception as e:
+                    if full:  # failed mid-answer: don't repeat what was already shown
+                        raise
+                    last_err, msg = e, str(e)
+                    busy = any(k in msg for k in ("503", "500", "UNAVAILABLE", "overloaded", "high demand",
+                                                  "INTERNAL", "timed out", "Timeout"))
+                    if busy and attempt < 2:
+                        time.sleep(3 * (attempt + 1))
+                        continue
+                    if busy or "429" in msg or "RESOURCE_EXHAUSTED" in msg or "404" in msg \
+                            or "not found" in msg.lower():
+                        break  # try the next model
+                    raise
+            if i == 0:
+                models += self._backups()
+                if len(models) > 1:
+                    on_text(f"[{model} is busy, switching to a backup model…]\n")
+            i += 1
+
+        msg = str(last_err)
+        if "429" in msg or "RESOURCE_EXHAUSTED" in msg:
+            raise RuntimeError("You've hit Google's free limit for now. Wait a minute (or until tomorrow "
+                               "for the daily limit) and try again.") from last_err
+        raise RuntimeError("Google's free AI is overloaded right now. Please try again in a minute or two.") \
+            from last_err
+
+
+def make_provider(cfg: dict):
+    if cfg.get("provider") == "claude":
+        if not cfg.get("claude_key"):
+            raise RuntimeError("Add your Claude key in Settings.")
+        return ClaudeProvider(cfg["claude_key"])
+    if not cfg.get("gemini_key"):
+        raise RuntimeError("Add your free Gemini key in Settings.")
+    return GeminiProvider(cfg["gemini_key"], cfg.get("gemini_model", GEMINI_MODEL))
+
+
+class Conversation:
+    """One running chat. Analyses and questions share the same history."""
+
+    def __init__(self, provider):
+        self.provider = provider
+        step = NEWS_STEP_SEARCH if provider.has_web_search else NEWS_STEP_HEADLINES
+        self.system = SYSTEM.replace("{news_step}", step)
+        self.messages: list[dict] = []
+        self._news_for = None  # instrument whose headlines are already in the chat
+
+    def _headlines(self, inst, force=False) -> str:
+        if self.provider.has_web_search or inst is None:
+            return ""
+        if not force and self._news_for == inst.symbol:
+            return ""
+        self._news_for = inst.symbol
+        return "\n\nRECENT HEADLINES:\n" + news.as_text(news.headlines(inst))
+
+    def analyse(self, inst, timeframe: str, report: dict | None, on_text: Callable[[str], None],
+                image: bytes | None = None) -> str:
+        now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+        rep = (json.dumps(report, indent=1, default=str) if report
+               else "(price data unavailable: analyse from the screenshot only)")
+        prompt = (f"FULL ANALYSIS REQUEST\nInstrument: {inst.describe() if inst else 'read it from the screenshot'}\n"
+                  f"Timeframe: {timeframe}\nCurrent time: {now}\n"
+                  + ("A screenshot of the trader's chart is attached.\n" if image else "")
+                  + f"\nStrategy report:\n{rep}" + self._headlines(inst, force=True))
+        return self._send(prompt, on_text, image)
+
+    def identify(self, image: bytes) -> dict:
+        """Read symbol / timeframe / price from a screenshot. Not added to the chat history."""
+        msg = [{"role": "user", "image": image, "content":
+                "Look at this trading screen. Reply with ONLY a JSON object: "
+                '{"symbol": exact ticker or name shown (e.g. EURUSD, XAUUSD, ESZ2026, AAPL, '
+                '"AAPL 190 C 2026-06-20" for an option), "asset_class": forex|futures|commodity|index|'
+                'stock|option|crypto, "timeframe": chart interval shown (e.g. 5m, 1h, 4h, 1D), '
+                '"price": current price as a number or null, "platform": app name}. '
+                "Use null for anything you can't see."}]
+        text = self.provider.stream("You read trading screenshots and reply with JSON only.", msg,
+                                    lambda t: None, search=False)
+        import re
+        m = re.search(r"\{.*\}", text, re.S)
+        try:
+            return json.loads(m.group(0)) if m else {}
+        except ValueError:
+            return {}
+
+    def ask(self, question: str, inst, timeframe: str, on_text: Callable[[str], None]) -> str:
+        now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+        on_screen = inst.describe() if inst else "nothing detected"
+        return self._send(f"[Panel: on screen {on_screen}, timeframe {timeframe}, time {now}]\n{question}"
+                          + self._headlines(inst), on_text)
+
+    def clear(self):
+        self.messages = []
+        self._news_for = None
+
+    def _trim(self):
+        while len(self.messages) > MAX_MESSAGES:
+            self.messages = self.messages[2:]  # drop the oldest user/assistant pair
+
+    def _send(self, user_text: str, on_text: Callable[[str], None], image: bytes | None = None) -> str:
+        self.messages.append({"role": "user", "content": user_text, **({"image": image} if image else {})})
+        try:
+            reply = self.provider.stream(self.system, self.messages, on_text)
+        except Exception:
+            self.messages.pop()  # keep history valid (alternating roles) after an error
+            self._news_for = None
+            raise
+        self.messages[-1].pop("image", None)  # only the newest screenshot is ever sent
+        self.messages.append({"role": "assistant", "content": reply.strip() or "(no answer)"})
+        self._trim()
+        return reply

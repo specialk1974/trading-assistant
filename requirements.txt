@@ -1,0 +1,7 @@
+google-genai>=1.0
+anthropic>=2.14
+yfinance>=0.2.50
+pandas>=2.0
+numpy>=1.26
+keyboard>=0.13
+pillow>=10

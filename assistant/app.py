@@ -8,6 +8,7 @@ Advisor only. It never places trades.
 """
 from __future__ import annotations
 
+import os
 import queue
 import threading
 import tkinter as tk
@@ -200,6 +201,7 @@ class Panel(tk.Tk):
                      lmargin1=60, lmargin2=60, rmargin=4, spacing1=10, spacing3=6)
         o.tag_config("ai", foreground=C["text"], lmargin1=2, lmargin2=2, spacing1=2)
         o.tag_config("sys", foreground=C["muted"], font=(FONT, 9))
+        o.tag_config("tip", foreground=C["amber"], font=(FONT, 9))
         o.tag_config("typing", foreground=C["muted"], font=(FONT, 12, "bold"), spacing1=8)
         o.tag_config("right", justify="right", spacing1=10, spacing3=6, rmargin=2)
         for i in range(3):
@@ -427,7 +429,9 @@ class Panel(tk.Tk):
             chosen = self.app_name.get()
             if chosen != apps.AUTO and title and not apps.title_matches(chosen, title):
                 title = ""  # ignore windows that aren't the chosen app
-            if title and TITLE not in title and "Settings" != title:
+            if title and capture.is_ignored(title):
+                title = ""  # WinRAR, Explorer, this panel… never a chart
+            if title:
                 self._last_rect = capture.foreground_rect() or self._last_rect
             if title and TITLE not in title and title != self._last_title:
                 self._last_title = title
@@ -452,6 +456,13 @@ class Panel(tk.Tk):
         self.out.insert("end", f"{part}! 👋\n", "greet")
         self.out.insert("end", "What are we trading today?\n", "ask")
         self.out.insert("end", "Scan your chart, or tap a question below to get started.\n", "sys")
+        if os.environ.get("PYTHONHOME") and not getattr(self, "_tip_shown", False):
+            # started from the downloaded .exe (often inside WinRAR) rather than the installed shortcut
+            self._tip_shown = True
+            self.out.insert("end", "\nTip: Trading Assistant is now installed on your PC. Next time, open it "
+                                   "from the Trading Assistant icon on your desktop or in the Start menu "
+                                   "(you can pin it to the taskbar). You can delete the zip you downloaded.\n",
+                            "tip")
         self.out.config(state="disabled")
         self._show_suggestions()
 
@@ -627,7 +638,11 @@ class Panel(tk.Tk):
                 rect, self._last_title = found, title
             elif was_visible:
                 self._say("sys", f"\nI couldn't find an open {self.app_name.get()} window, so I'm scanning "
-                                 "the last window you used.\n")
+                                 "the window in front.\n")
+        if not rect:  # the real window in front of the screen (skips WinRAR, Explorer, hidden windows)
+            front, title = capture.top_window()
+            if front:
+                rect, self._last_title = front, title
         rect = rect or self._last_rect
 
         def shoot():
@@ -649,29 +664,40 @@ class Panel(tk.Tk):
         self._user_bubble("Scan my chart and analyse it")
         tf_now = self.timeframe.get()
         app_name = self.app_name.get()
+        if app_name == apps.AUTO:  # work out the site from the window title
+            app_name = apps.detect_app(self._last_title) or apps.AUTO
         app = apps.get(app_name)
         meme = bool(app and app["kind"] == "memecoin")
         title_inst = None if meme or not self._last_title else instrument.detect(self._last_title)
-        hint = app["hint"] if app else ""
-        context = f"{app_name}. {hint}" if app else ""
+        hint = app["hint"] if app else apps.GENERAL_HINT
+        context = f"{app_name}. {hint}" if app else "Platform not known yet. " + apps.GENERAL_HINT
 
         def job():
             import time
             from concurrent.futures import ThreadPoolExecutor
+            nonlocal app, app_name, meme, context
             t0 = time.time()
             convo = self._conversation()
             inst, tf = title_inst, tf_now
             if inst:  # window title already says what it is: skip the extra AI call
-                self.q.put(("sys", f"Chart: {inst.describe()}\n"))
+                self.q.put(("sys", f"Chart: {inst.describe()}" + (f" on {app_name}" if app else "") + "\n"))
             else:
                 self.q.put(("sys", "Reading your chart…\n"))
                 seen = convo.identify(img, hint)
+                if not app:  # recognised the platform from the screenshot itself
+                    found = apps.detect_app(str(seen.get("platform") or ""))
+                    if found:
+                        app_name, app = found, apps.get(found)
+                        meme = app["kind"] == "memecoin"
+                        context = f"{app_name}. {app['hint']}"
                 inst = None if meme else (instrument.detect(str(seen.get("symbol") or "")) or self._current())
                 tf = closest_timeframe(seen.get("timeframe")) or tf_now
                 label = inst.describe() if inst else str(seen.get("symbol") or "unknown instrument")
                 self.q.put(("sys", f"I see: {label}, {seen.get('timeframe') or '?'} chart"
                                    + (f", price {seen['price']}" if seen.get("price") else "")
-                                   + (f", market cap {seen['market_cap']}" if seen.get("market_cap") else "") + "\n"))
+                                   + (f", market cap {seen['market_cap']}" if seen.get("market_cap") else "")
+                                   + (f" on {app_name}" if app else (f" on {seen['platform']}" if seen.get("platform") else ""))
+                                   + "\n"))
                 if meme and seen.get("symbol"):
                     self.q.put(("set_symbol", (str(seen["symbol"]).upper()[:20], tf)))
             if not meme:

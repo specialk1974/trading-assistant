@@ -19,6 +19,11 @@ def foreground_rect():
     except Exception:
         pass
     hwnd = user32.GetForegroundWindow()
+    n = user32.GetWindowTextLengthW(hwnd)
+    buf = ctypes.create_unicode_buffer(n + 1)
+    user32.GetWindowTextW(hwnd, buf, n + 1)
+    if is_ignored(buf.value):
+        return None
     r = wintypes.RECT()
     if not hwnd or not user32.GetWindowRect(hwnd, ctypes.byref(r)):
         return None
@@ -48,11 +53,20 @@ def grab(rect=None) -> bytes:
     return buf.getvalue()
 
 
-def find_window(keywords: list[str]):
-    """Find a visible window whose title contains any keyword, bring it to the front and
-    return (rect, title). Returns (None, "") if none is open. Windows only."""
-    if sys.platform != "win32" or not keywords:
-        return None, ""
+# Windows that are never a trading chart
+IGNORE = ("trading assistant", "winrar", "7-zip", "winzip", "file explorer", "task manager",
+          "program manager", "microsoft store", "notepad", "control panel", "windows security",
+          "nvidia", "discord", "spotify", "steam")
+IGNORE_EXACT = {"start", "search", "settings", "downloads", "documents", "desktop", "action center",
+                "notification center", "windows input experience", "claude", ""}
+
+
+def is_ignored(title: str) -> bool:
+    t = title.lower().strip()
+    return t in IGNORE_EXACT or any(k in t for k in IGNORE) or t.endswith(".zip") or ".zip - " in t
+
+
+def _api():
     import ctypes
     from ctypes import wintypes
     user32 = ctypes.windll.user32
@@ -60,6 +74,55 @@ def find_window(keywords: list[str]):
         user32.SetProcessDPIAware()
     except Exception:
         pass
+    return ctypes, wintypes, user32
+
+
+def visible_windows():
+    """Real, on-screen top-level windows, front-most first: [(hwnd, title, rect)].
+    Skips minimised, hidden/cloaked (other virtual desktops, suspended apps) and tiny windows."""
+    if sys.platform != "win32":
+        return []
+    ctypes, wintypes, user32 = _api()
+    dwm = ctypes.windll.dwmapi
+    out = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def each(hwnd, _):
+        if not user32.IsWindowVisible(hwnd) or user32.IsIconic(hwnd):
+            return True
+        cloaked = ctypes.c_int(0)
+        dwm.DwmGetWindowAttribute(hwnd, 14, ctypes.byref(cloaked), ctypes.sizeof(cloaked))  # DWMWA_CLOAKED
+        if cloaked.value:
+            return True
+        n = user32.GetWindowTextLengthW(hwnd)
+        if not n:
+            return True
+        buf = ctypes.create_unicode_buffer(n + 1)
+        user32.GetWindowTextW(hwnd, buf, n + 1)
+        r = wintypes.RECT()
+        user32.GetWindowRect(hwnd, ctypes.byref(r))
+        if r.right - r.left >= 300 and r.bottom - r.top >= 200:
+            out.append((hwnd, buf.value, (r.left, r.top, r.right, r.bottom)))
+        return True
+
+    user32.EnumWindows(each, 0)  # z-order: top-most first
+    return out
+
+
+def top_window():
+    """The front-most real window that isn't ours or a utility like WinRAR: (rect, title)."""
+    for hwnd, title, rect in visible_windows():
+        if not is_ignored(title):
+            return rect, title
+    return None, ""
+
+
+def find_window(keywords: list[str]):
+    """Find the chosen app's window (even if minimised), bring it to the front and return
+    (rect, title), or (None, "") if it isn't open. Windows only."""
+    if sys.platform != "win32" or not keywords:
+        return None, ""
+    ctypes, wintypes, user32 = _api()
     found = []
 
     @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
@@ -70,11 +133,12 @@ def find_window(keywords: list[str]):
                 buf = ctypes.create_unicode_buffer(n + 1)
                 user32.GetWindowTextW(hwnd, buf, n + 1)
                 t = buf.value
-                if "Trading Assistant" not in t and any(k in t.lower() for k in keywords):
+                tl = t.lower()
+                if not is_ignored(t) and any(k in tl for k in keywords):
                     found.append((hwnd, t))
         return True
 
-    user32.EnumWindows(each, 0)  # top-most windows come first
+    user32.EnumWindows(each, 0)
     if not found:
         return None, ""
     hwnd, title = found[0]

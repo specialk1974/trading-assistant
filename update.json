@@ -1,8 +1,8 @@
 {
- "version": "1.7.0",
- "notes": "Smoother chat: rounded message bubbles, animated typing dots, faster and more natural replies.",
- "url": "https://raw.githubusercontent.com/specialk1974/trading-assistant/main/releases/app-1.7.0.zip",
- "sha256": "6cebb39d36b82738568b258fe9ccb968f27a0c81d45db768998e1256ed738245",
+ "version": "1.8.0",
+ "notes": "Scans find the real chart window (never WinRAR), recognise each trading site automatically, and chat replies are faster.",
+ "url": "https://raw.githubusercontent.com/specialk1974/trading-assistant/main/releases/app-1.8.0.zip",
+ "sha256": "8e69efbbf4f931126955825b53d9cd56187df1926f6e0783e66c373716566e73",
  "min_runtime": 1,
  "download_page": "https://github.com/specialk1974/trading-assistant/releases/latest"
 }

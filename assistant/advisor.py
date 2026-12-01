@@ -102,7 +102,7 @@ NEWS_STEP_HEADLINES = ("Use the RECENT HEADLINES block in the message (fetched l
                        "when they don't cover something. Also use your general knowledge of usual "
                        "market drivers and regularly scheduled events, labelled as such.")
 
-MAX_MESSAGES = 30  # keep the conversation small
+MAX_MESSAGES = 16  # keep the conversation small (smaller = faster replies)
 
 
 class ClaudeProvider:
@@ -157,7 +157,7 @@ class GeminiProvider:
     def __init__(self, api_key: str, model: str = GEMINI_MODEL):
         from google import genai
         from google.genai import types
-        self.client = genai.Client(api_key=api_key, http_options=types.HttpOptions(timeout=90_000))
+        self.client = genai.Client(api_key=api_key, http_options=types.HttpOptions(timeout=45_000))
         self.model = model or GEMINI_MODEL
         self._thinking_ok = True  # switched off if a model rejects the thinking setting
 
@@ -313,7 +313,7 @@ class Conversation:
                     self._news_for = inst.symbol
                     extra = "\n\nRECENT HEADLINES:\n" + news.as_text(cached)
         return self._send(f"[Panel: on screen {on_screen}, timeframe {timeframe}, time {now}]\n{question}"
-                          + extra, on_text)
+                          + extra, on_text, fast=True)
 
     def clear(self):
         self.messages = []
@@ -323,10 +323,22 @@ class Conversation:
         while len(self.messages) > MAX_MESSAGES:
             self.messages = self.messages[2:]  # drop the oldest user/assistant pair
 
-    def _send(self, user_text: str, on_text: Callable[[str], None], image: bytes | None = None) -> str:
+    def _compact(self) -> list[dict]:
+        """History to send: older analysis requests lose their bulky data (the answers stay)."""
+        out = []
+        last = len(self.messages) - 1
+        for i, m in enumerate(self.messages):
+            c = m["content"]
+            if i < last and c.startswith("FULL ANALYSIS REQUEST") and len(c) > 400:
+                m = {**m, "content": c[:300] + "\n(strategy data omitted: see the analysis that followed)"}
+            out.append(m)
+        return out
+
+    def _send(self, user_text: str, on_text: Callable[[str], None], image: bytes | None = None,
+              fast: bool = False) -> str:
         self.messages.append({"role": "user", "content": user_text, **({"image": image} if image else {})})
         try:
-            reply = self.provider.stream(self.system, self.messages, on_text)
+            reply = self.provider.stream(self.system, self._compact(), on_text, fast=fast)
         except Exception:
             self.messages.pop()  # keep history valid (alternating roles) after an error
             self._news_for = None

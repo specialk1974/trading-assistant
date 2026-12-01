@@ -14,7 +14,7 @@ import tkinter as tk
 from tkinter import ttk
 from tkinter.scrolledtext import ScrolledText
 
-from . import advisor, apps, capture, instrument, news, settings, strategies, updater
+from . import advisor, apps, capture, desktop, instrument, news, settings, strategies, updater
 from .version import APP_VERSION
 
 TITLE = "Trading Assistant"
@@ -36,6 +36,12 @@ class Panel(tk.Tk):
     def __init__(self):
         super().__init__()
         self.title(TITLE)
+        icon = desktop.make_icon()
+        if icon:
+            try:
+                self.iconbitmap(default=str(icon))  # window + taskbar icon
+            except tk.TclError:
+                pass
         self.attributes("-topmost", True)
         sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
         self.geometry(f"{WIDTH}x{sh - 80}+{sw - WIDTH - 10}+0")
@@ -69,6 +75,7 @@ class Panel(tk.Tk):
         if not settings.is_ready(self.cfg):
             self.after(300, self.open_settings)
         self.after(3000, self.check_updates)
+        threading.Thread(target=desktop.ensure_shortcuts, daemon=True).start()
 
     # ---------- layout ----------
     def _style(self):
@@ -350,6 +357,8 @@ class Panel(tk.Tk):
         self.badge.config(bg=BADGE.get(inst.asset_class, C["line"]) if inst else C["line"])
 
     def _poll_window(self):
+        if desktop.show_requested():  # the icon was clicked again while we're running
+            self.show()
         if self.auto.get() and not self.busy:
             title = instrument.active_window_title()
             chosen = self.app_name.get()
@@ -618,6 +627,8 @@ def closest_timeframe(text):
 
 
 def main():
+    if not desktop.claim_single_instance():
+        return  # already running: that copy pops up instead
     Panel().mainloop()
 
 

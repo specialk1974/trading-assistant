@@ -1,8 +1,8 @@
 {
- "version": "1.4.0",
- "notes": "Pick your trading app (TradingView, Plus500, Axiom, pump.fun, FOMO) so scans find the right window. Memecoin mode.",
- "url": "https://raw.githubusercontent.com/specialk1974/trading-assistant/main/releases/app-1.4.0.zip",
- "sha256": "7be9234c6f30188352db31df551016e8d26264b5b28420e277f05e8f7d514535",
+ "version": "1.5.0",
+ "notes": "Now a proper app: its own icon, Start menu and desktop shortcut you can pin to the taskbar.",
+ "url": "https://raw.githubusercontent.com/specialk1974/trading-assistant/main/releases/app-1.5.0.zip",
+ "sha256": "1a1634c1030b240f79b1f407b2c4de8d9fa28c544508f82060f5e6e6676e784d",
  "min_runtime": 1,
  "download_page": "https://github.com/specialk1974/trading-assistant/releases/latest"
 }

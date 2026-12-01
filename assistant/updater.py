@@ -74,6 +74,8 @@ def install(manifest: dict) -> Path:
 
 def restart():
     """Start a fresh copy of the app and exit this one."""
+    from . import desktop
+    desktop.release()
     run_py = Path(sys.argv[0]).resolve()
     flags = 0x00000008 if sys.platform == "win32" else 0  # DETACHED_PROCESS
     subprocess.Popen([sys.executable, str(run_py)], cwd=str(run_py.parent), creationflags=flags, close_fds=True)

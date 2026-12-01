@@ -20,7 +20,8 @@ def shot(name):
         check(f"screenshot {name}", False, e)
 
 from assistant import app, advisor, market, profile, capture, strategies, desktop, version
-check("version is 2.0.0", version.APP_VERSION == "2.0.0", version.APP_VERSION)
+want = os.environ.get("TA_WANT", "2.0.1")
+check(f"version is {want}", version.APP_VERSION == want, version.APP_VERSION)
 
 # real free data on Windows (no key needed)
 t0 = time.time()

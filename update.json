@@ -1,8 +1,8 @@
 {
- "version": "2.0.0",
- "notes": "Big update: the AI gets to know you (markets, style, goals), daily briefings, smart follow-up questions, and a fresh new look",
- "url": "https://raw.githubusercontent.com/specialk1974/trading-assistant/main/releases/app-2.0.0.zip",
- "sha256": "f5c76dd7987cda13676c3d419f35f5b2ff131d4c3412bf46d4d7a260e64007f4",
+ "version": "2.0.1",
+ "notes": "Fix: a new download now always replaces an older copy that's still running in the background, plus small fixes",
+ "url": "https://raw.githubusercontent.com/specialk1974/trading-assistant/main/releases/app-2.0.1.zip",
+ "sha256": "69b82ea46e147ae6b0b88d1b65d61558eb0ea66b539c2213be7a9b8eff5e58cc",
  "min_runtime": 1,
- "download_page": "https://github.com/specialk1974/trading-assistant/raw/main/downloads/TradingAssistantSetup-2.0.0.exe"
+ "download_page": "https://github.com/specialk1974/trading-assistant/raw/main/downloads/TradingAssistantSetup-2.0.1.exe"
 }

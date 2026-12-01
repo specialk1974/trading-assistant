@@ -2,86 +2,118 @@ name: Windows test
 on:
   workflow_dispatch:
   push:
+    branches: [main]
     paths: [".github/workflows/windows-test.yml", "tests/**", "downloads/**"]
+
+permissions:
+  contents: write
 
 jobs:
   windows:
     runs-on: windows-latest
-    timeout-minutes: 40
+    timeout-minutes: 45
     env:
       OUT: ${{ github.workspace }}\out
+      PYTHONIOENCODING: utf-8
     steps:
       - uses: actions/checkout@v4
-        with: { lfs: false }
-      - name: Fresh install from the setup exe
+        with: { fetch-depth: 0 }
+      - name: Helpers
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force $env:OUT | Out-Null
-          $exe = Get-ChildItem downloads\TradingAssistantSetup-*.exe | Select-Object -First 1
-          "Installer: $($exe.Name)  $([math]::Round($exe.Length/1MB,1)) MB" | Tee-Object -Append $env:OUT\install.txt
-          $sw = [Diagnostics.Stopwatch]::StartNew()
-          Start-Process $exe.FullName
-          while (-not (Get-Process pythonw -ErrorAction SilentlyContinue) -and $sw.Elapsed.TotalSeconds -lt 240) { Start-Sleep 2 }
-          "App process started after $([int]$sw.Elapsed.TotalSeconds)s" | Tee-Object -Append $env:OUT\install.txt
-          Start-Sleep 20
-          Get-Process pythonw -ErrorAction SilentlyContinue | Select-Object Id, MainWindowTitle | Out-String | Tee-Object -Append $env:OUT\install.txt
-          $ver = (Get-ChildItem "$env:LOCALAPPDATA\TradingAssistant" -Directory).Name -join ", "
-          "Install folders: $ver" | Tee-Object -Append $env:OUT\install.txt
-          Select-String -Path "$env:LOCALAPPDATA\TradingAssistant\*\app\assistant\version.py" -Pattern APP_VERSION | Out-String | Tee-Object -Append $env:OUT\install.txt
-          "Desktop shortcut: $(Test-Path "$env:USERPROFILE\Desktop\Trading Assistant.lnk")" | Tee-Object -Append $env:OUT\install.txt
-          "Start menu shortcut: $(Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Trading Assistant.lnk")" | Tee-Object -Append $env:OUT\install.txt
-          if (Test-Path "$env:APPDATA\TradingAssistant\error.log") { "ERROR LOG:"; Get-Content "$env:APPDATA\TradingAssistant\error.log" | Tee-Object -Append $env:OUT\install.txt }
-          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-          $b = [Windows.Forms.SystemInformation]::VirtualScreen
-          $bmp = New-Object Drawing.Bitmap $b.Width, $b.Height
-          [Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Left, $b.Top, 0, 0, $bmp.Size)
-          $bmp.Save("$env:OUT\install_first_start.png")
-          Stop-Process -Name pythonw -Force -ErrorAction SilentlyContinue
-          Start-Sleep 2
-      - name: Reopen from the desktop shortcut (no re-unpack)
+          cmd /c "git show cef5235:downloads/TradingAssistantSetup-1.10.0.exe > old110.exe"
+          "old exe: $((Get-Item old110.exe).Length) bytes" | Tee-Object -Append $env:OUT\install.txt
+          @'
+          function Shot($name) {
+            Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+            $b = [Windows.Forms.SystemInformation]::VirtualScreen
+            $bmp = New-Object Drawing.Bitmap $b.Width, $b.Height
+            [Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Left, $b.Top, 0, 0, $bmp.Size)
+            $bmp.Save("$env:OUT\$name.png")
+          }
+          function AppProcs { Get-CimInstance Win32_Process -Filter "Name='pythonw.exe'" | Select-Object ProcessId, ExecutablePath }
+          function WaitApp($secs) { $sw=[Diagnostics.Stopwatch]::StartNew(); while (-not (AppProcs) -and $sw.Elapsed.TotalSeconds -lt $secs) { Start-Sleep 1 }; return [int]$sw.Elapsed.TotalSeconds }
+          function Log($t) { $t | Tee-Object -Append "$env:OUT\install.txt" }
+          function Check($name, $ok, $detail) { $r = if ($ok) {"PASS"} else {"FAIL"}; Log "$r | $name | $detail" }
+          function LnkTarget($p) { if (Test-Path $p) { (New-Object -ComObject WScript.Shell).CreateShortcut($p).TargetPath } else { "(missing)" } }
+          '@ | Set-Content helpers.ps1
+      - name: "Scenario 1: 1.10.0 is running in the background, then the new setup is opened"
         shell: pwsh
         run: |
-          $sw = [Diagnostics.Stopwatch]::StartNew()
-          Start-Process "$env:USERPROFILE\Desktop\Trading Assistant.lnk"
-          while (-not (Get-Process pythonw -ErrorAction SilentlyContinue) -and $sw.Elapsed.TotalSeconds -lt 60) { Start-Sleep 1 }
-          Start-Sleep 8
-          "Shortcut start: process up after $([int]$sw.Elapsed.TotalSeconds)s; windows: $((Get-Process pythonw -ErrorAction SilentlyContinue).MainWindowTitle -join ', ')" | Tee-Object -Append $env:OUT\install.txt
-          Stop-Process -Name pythonw -Force -ErrorAction SilentlyContinue
-          Start-Sleep 2
-      - name: Run the setup exe again over the existing install
-        shell: pwsh
-        run: |
-          $exe = Get-ChildItem downloads\TradingAssistantSetup-*.exe | Select-Object -First 1
-          Start-Process $exe.FullName
-          $sw = [Diagnostics.Stopwatch]::StartNew()
-          while (-not (Get-Process pythonw -ErrorAction SilentlyContinue) -and $sw.Elapsed.TotalSeconds -lt 60) { Start-Sleep 1 }
+          . .\helpers.ps1
+          Start-Process .\old110.exe
+          $t = WaitApp 240; Start-Sleep 15
+          Log "1.10.0 started after ${t}s: $((AppProcs).ExecutablePath -join ', ')"
+          Shot "s1_a_old_running"
+          $new = Get-ChildItem downloads\TradingAssistantSetup-*.exe | Sort-Object Name | Select-Object -Last 1
+          Log "New installer: $($new.Name)"
+          Start-Process $new.FullName
           Start-Sleep 5
-          "Second run of setup exe: app up after $([int]$sw.Elapsed.TotalSeconds)s ($((Get-Process pythonw -ErrorAction SilentlyContinue).Count) process)" | Tee-Object -Append $env:OUT\install.txt
-          Stop-Process -Name pythonw -Force -ErrorAction SilentlyContinue
-          Start-Sleep 2
+          $sw=[Diagnostics.Stopwatch]::StartNew()
+          while ($sw.Elapsed.TotalSeconds -lt 240 -and -not ((AppProcs).ExecutablePath -notmatch '1\.10\.0' | Where-Object { $_ })) { Start-Sleep 2 }
+          Start-Sleep 20
+          $paths = (AppProcs).ExecutablePath
+          Log "Running after new setup: $($paths -join ', ')"
+          $want = ($new.BaseName -replace 'TradingAssistantSetup-','')
+          Check "only the new version is running" (($paths | Where-Object { $_ -notmatch [regex]::Escape("\$want\") }).Count -eq 0 -and $paths.Count -ge 1) ($paths -join ', ')
+          $folders = (Get-ChildItem "$env:LOCALAPPDATA\TradingAssistant" -Directory).Name
+          Check "old install folder removed" (-not ($folders -contains '1.10.0')) ($folders -join ', ')
+          Check "desktop shortcut points to new version" ((LnkTarget "$env:USERPROFILE\Desktop\Trading Assistant.lnk") -match [regex]::Escape("\$want\")) (LnkTarget "$env:USERPROFILE\Desktop\Trading Assistant.lnk")
+          Check "start menu shortcut points to new version" ((LnkTarget "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Trading Assistant.lnk") -match [regex]::Escape("\$want\")) ""
+          Shot "s1_b_after_new_setup"
+          Stop-Process -Name pythonw -Force -ErrorAction SilentlyContinue; Start-Sleep 2
+          $env:WANT = $want; "WANT=$want" >> $env:GITHUB_ENV
+      - name: "Scenario 2: open from the old desktop shortcut and run the setup again"
+        shell: pwsh
+        run: |
+          . .\helpers.ps1
+          Start-Process "$env:USERPROFILE\Desktop\Trading Assistant.lnk"
+          $t = WaitApp 60; Start-Sleep 6
+          Check "desktop shortcut opens the new version" (((AppProcs).ExecutablePath -join ',') -match [regex]::Escape("\$env:WANT\")) "after ${t}s: $((AppProcs).ExecutablePath -join ', ')"
+          $new = Get-ChildItem downloads\TradingAssistantSetup-*.exe | Sort-Object Name | Select-Object -Last 1
+          Start-Process $new.FullName; Start-Sleep 8
+          Check "running setup again keeps one copy" (@(AppProcs).Count -eq 1) "$(@(AppProcs).Count) process"
+          Stop-Process -Name pythonw -Force -ErrorAction SilentlyContinue; Start-Sleep 2
+      - name: "Scenario 3: clean install on a fresh PC"
+        shell: pwsh
+        run: |
+          . .\helpers.ps1
+          Remove-Item -Recurse -Force "$env:LOCALAPPDATA\TradingAssistant", "$env:APPDATA\TradingAssistant" -ErrorAction SilentlyContinue
+          Remove-Item -Force "$env:USERPROFILE\Desktop\Trading Assistant.lnk" -ErrorAction SilentlyContinue
+          $new = Get-ChildItem downloads\TradingAssistantSetup-*.exe | Sort-Object Name | Select-Object -Last 1
+          Start-Process $new.FullName
+          $t = WaitApp 240; Start-Sleep 20
+          Check "clean install starts the new version" (((AppProcs).ExecutablePath -join ',') -match [regex]::Escape("\$env:WANT\")) "after ${t}s"
+          Check "no error log" (-not (Test-Path "$env:APPDATA\TradingAssistant\error.log")) ""
+          Check "desktop shortcut created" (Test-Path "$env:USERPROFILE\Desktop\Trading Assistant.lnk") ""
+          Shot "s3_clean_install"
+          Stop-Process -Name pythonw -Force -ErrorAction SilentlyContinue; Start-Sleep 2
       - name: UI smoke test (3 runs, simulated AI, real market data)
         shell: pwsh
         run: |
-          $base = (Get-ChildItem "$env:LOCALAPPDATA\TradingAssistant" -Directory | Where-Object { Test-Path "$($_.FullName)\runtime\python.exe" } | Select-Object -First 1).FullName
+          $base = "$env:LOCALAPPDATA\TradingAssistant\$env:WANT"
           $rt = "$base\runtime"
           $env:PATH = "$rt;$rt\Library\bin;$rt\DLLs;$env:PATH"
           $env:TCL_LIBRARY = "$rt\Library\lib\tcl8.6"; $env:TK_LIBRARY = "$rt\Library\lib\tk8.6"
           $env:PYTHONHOME = $rt; $env:PYTHONPATH = "$base\app"; $env:PYTHONNOUSERSITE = "1"
-          $env:TA_OUT = $env:OUT
-          foreach ($i in 1..3) {
-            $env:TA_RUN = "$i"
-            & "$rt\python.exe" tests\win_smoke.py 2>&1 | Tee-Object -Append "$env:OUT\smoke_console.txt"
-          }
-      - name: Updater test (1.10.0 -> live update)
+          $env:TA_OUT = $env:OUT; $env:TA_WANT = $env:WANT
+          foreach ($i in 1..3) { $env:TA_RUN = "$i"; & "$rt\python.exe" tests\win_smoke.py 2>&1 | Tee-Object -Append "$env:OUT\smoke_console.txt" }
+      - name: Updater test (old version -> live update)
         shell: pwsh
         run: |
-          $base = (Get-ChildItem "$env:LOCALAPPDATA\TradingAssistant" -Directory | Where-Object { Test-Path "$($_.FullName)\runtime\python.exe" } | Select-Object -First 1).FullName
+          $base = "$env:LOCALAPPDATA\TradingAssistant\$env:WANT"
           $rt = "$base\runtime"
           $env:PATH = "$rt;$rt\Library\bin;$rt\DLLs;$env:PATH"
           $env:PYTHONHOME = $rt; $env:PYTHONPATH = "$base\app"; $env:TA_APP = "$base\app"
           & "$rt\python.exe" tests\win_updater.py 2>&1 | Tee-Object "$env:OUT\updater.txt"
-      - uses: actions/upload-artifact@v4
+      - name: Publish results to the test-results branch
         if: always()
-        with:
-          name: windows-test
-          path: out
+        shell: pwsh
+        run: |
+          Copy-Item "$env:APPDATA\TradingAssistant\error.log" "$env:OUT\" -ErrorAction SilentlyContinue
+          cd $env:OUT
+          git init -q -b test-results
+          git add -A
+          git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm "Windows test results ${{ github.sha }}"
+          git push -qf "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" test-results

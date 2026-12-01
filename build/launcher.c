@@ -7,6 +7,7 @@
 #include <windows.h>
 #include <stdio.h>
 #include <wchar.h>
+#include <tlhelp32.h>
 
 #ifndef APP_VERSION
 #define APP_VERSION L"v1"
@@ -19,6 +20,64 @@ static DWORD g_err = 0;
 static wchar_t g_errmsg[512];
 
 static int exists(const wchar_t *p) { return GetFileAttributesW(p) != INVALID_FILE_ATTRIBUTES; }
+
+static int starts_with_ci(const wchar_t *s, const wchar_t *prefix) {
+    size_t n = wcslen(prefix);
+    return _wcsnicmp(s, prefix, n) == 0;
+}
+
+// Close any Trading Assistant that runs from an OLDER install folder (it may be hidden in the
+// background; otherwise it would just pop up again instead of this version).
+static int close_old_copies(void) {
+    wchar_t mine[MAX_PATH + 2], base[MAX_PATH + 2];
+    swprintf(mine, MAX_PATH + 2, L"%ls\\", g_target);
+    swprintf(base, MAX_PATH + 2, L"%ls\\", g_base);
+    int killed = 0;
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE) return 0;
+    PROCESSENTRY32W pe = {sizeof(pe)};
+    for (BOOL ok = Process32FirstW(snap, &pe); ok; ok = Process32NextW(snap, &pe)) {
+        if (_wcsicmp(pe.szExeFile, L"pythonw.exe") && _wcsicmp(pe.szExeFile, L"python.exe")) continue;
+        HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE | SYNCHRONIZE, FALSE, pe.th32ProcessID);
+        if (!h) continue;
+        wchar_t path[MAX_PATH * 2]; DWORD len = MAX_PATH * 2;
+        if (QueryFullProcessImageNameW(h, 0, path, &len) && starts_with_ci(path, base) && !starts_with_ci(path, mine)) {
+            TerminateProcess(h, 0);
+            WaitForSingleObject(h, 3000);
+            killed++;
+        }
+        CloseHandle(h);
+    }
+    CloseHandle(snap);
+    return killed;
+}
+
+// Delete older install folders (not this one, not the in-app updates) so old shortcuts can't
+// start an old version and disk space is freed.
+static void remove_old_installs(void) {
+    wchar_t pattern[MAX_PATH], dir[MAX_PATH], cmd[MAX_PATH * 2 + 40], sys[MAX_PATH];
+    swprintf(pattern, MAX_PATH, L"%ls\\*", g_base);
+    WIN32_FIND_DATAW fd;
+    HANDLE f = FindFirstFileW(pattern, &fd);
+    if (f == INVALID_HANDLE_VALUE) return;
+    GetSystemDirectoryW(sys, MAX_PATH);
+    do {
+        if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) continue;
+        if (!wcscmp(fd.cFileName, L".") || !wcscmp(fd.cFileName, L"..")) continue;
+        if (!_wcsicmp(fd.cFileName, L"updates") || !_wcsicmp(fd.cFileName, APP_VERSION)) continue;
+        swprintf(dir, MAX_PATH, L"%ls\\%ls", g_base, fd.cFileName);
+        wchar_t probe[MAX_PATH];
+        swprintf(probe, MAX_PATH, L"%ls\\runtime", dir);
+        if (!exists(probe) && !wcsstr(fd.cFileName, L".unpacking")) continue;  // only old installs
+        swprintf(cmd, MAX_PATH * 2 + 40, L"\"%ls\\cmd.exe\" /c rmdir /s /q \"%ls\"", sys, dir);
+        STARTUPINFOW si = {sizeof(si)}; PROCESS_INFORMATION pi;
+        if (CreateProcessW(NULL, cmd, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi)) {
+            WaitForSingleObject(pi.hProcess, 20000);
+            CloseHandle(pi.hProcess); CloseHandle(pi.hThread);
+        }
+    } while (FindNextFileW(f, &fd));
+    FindClose(f);
+}
 
 static void fail(const wchar_t *what) {
     g_err = GetLastError();
@@ -111,6 +170,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR args, int show) {
 
     wchar_t runpy[MAX_PATH];
     swprintf(runpy, MAX_PATH, L"%ls\\app\\run.py", g_target);
+    if (close_old_copies()) Sleep(800);  // let the old copy release its single-instance lock
     if (!exists(runpy)) {
         first_run_setup(inst);
         if (g_err || !exists(runpy)) {
@@ -120,6 +180,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR args, int show) {
             return 1;
         }
     }
+    remove_old_installs();
 
     wchar_t rt[MAX_PATH], path[8192], old[6000], v[MAX_PATH], exe[MAX_PATH], cmd[1024];
     swprintf(rt, MAX_PATH, L"%ls\\runtime", g_target);

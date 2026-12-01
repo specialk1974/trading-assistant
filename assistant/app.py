@@ -26,7 +26,7 @@ FONT = "Segoe UI"
 C = {  # dark theme
     "bg": "#0e121b", "card": "#151b27", "field": "#1d2535", "line": "#2a3447", "text": "#e6e9f0",
     "muted": "#8a93a6", "accent": "#3b82f6", "accent_hi": "#60a5fa", "accent_bg": "#1e3a8a",
-    "you": "#25344f", "green": "#22c55e", "red": "#ef4444", "amber": "#f59e0b",
+    "you": "#25344f", "chip": "#18233a", "green": "#22c55e", "red": "#ef4444", "amber": "#f59e0b",
 }
 BADGE = {"forex": "#3b82f6", "commodity": "#d97706", "futures": "#8b5cf6", "index": "#0ea5e9",
          "stock": "#10b981", "option": "#ec4899", "crypto": "#f59e0b"}
@@ -68,9 +68,7 @@ class Panel(tk.Tk):
         self.after(1000, self._poll_window)
         self.after(50, self._drain)
         self._register_hotkeys()
-        self._say("sys", "Hi! Open a chart and press Scan my chart (Ctrl+Alt+S) for a full opinion, "
-                         "or ask me anything below, e.g. \"what's moving gold today?\"\n")
-        self._show_mode()
+        self._greet()
         self._update = None
         if not settings.is_ready(self.cfg):
             self.after(300, self.open_settings)
@@ -123,7 +121,15 @@ class Panel(tk.Tk):
         # header
         head = tk.Frame(self, bg=C["bg"])
         head.pack(fill="x", padx=14, pady=(12, 6))
-        tk.Label(head, text="◆ Trading Assistant", bg=C["bg"], fg=C["text"], font=(FONT, 12, "bold")).pack(side="left")
+        logo = desktop.logo_png(22)
+        if logo:
+            try:
+                self._logo = tk.PhotoImage(file=str(logo))
+                tk.Label(head, image=self._logo, bg=C["bg"]).pack(side="left", padx=(0, 8))
+            except tk.TclError:
+                logo = None
+        tk.Label(head, text=("" if logo else "◆ ") + "Trading Assistant", bg=C["bg"], fg=C["text"],
+                 font=(FONT, 12, "bold")).pack(side="left")
         for text, cmd in (("✕", self.destroy), ("—", self.hide), ("⚙", self.open_settings)):
             self._btn(head, text, cmd, "link").pack(side="right")
 
@@ -181,7 +187,7 @@ class Panel(tk.Tk):
 
         # chat
         wrap = tk.Frame(self, bg=C["card"], highlightthickness=1, highlightbackground=C["line"])
-        wrap.pack(fill="both", expand=True, padx=12, pady=4)
+        self._chat_wrap = wrap
         sb = ttk.Scrollbar(wrap, orient="vertical")
         sb.pack(side="right", fill="y")
         self.out = tk.Text(wrap, wrap="word", font=(FONT, 10), state="disabled", bg=C["card"], fg=C["text"],
@@ -194,6 +200,8 @@ class Panel(tk.Tk):
                      lmargin1=60, lmargin2=60, rmargin=4, spacing1=10, spacing3=6)
         o.tag_config("ai", foreground=C["text"], lmargin1=2, lmargin2=2, spacing1=2)
         o.tag_config("sys", foreground=C["muted"], font=(FONT, 9))
+        o.tag_config("greet", foreground=C["text"], font=(FONT, 16, "bold"), spacing1=6)
+        o.tag_config("ask", foreground=C["accent_hi"], font=(FONT, 12, "bold"), spacing3=4)
         o.tag_config("sig_up", foreground=C["green"], font=(FONT, 9))
         o.tag_config("sig_dn", foreground=C["red"], font=(FONT, 9))
         o.tag_config("sig_flat", foreground=C["muted"], font=(FONT, 9))
@@ -206,10 +214,18 @@ class Panel(tk.Tk):
         o.tag_config("target", foreground=C["green"], font=(FONT, 10, "bold"))
         o.tag_config("entry", foreground=C["accent_hi"], font=(FONT, 10, "bold"))
 
+        # suggested questions (shown on a fresh chat)
+        self.chips = tk.Frame(self, bg=C["bg"])
+
         # input
         box = tk.Frame(self, bg=C["field"], highlightthickness=1, highlightbackground=C["line"],
                        highlightcolor=C["accent"])
-        box.pack(fill="x", padx=12, pady=(8, 4))
+        footer = tk.Label(self, text="Ctrl+Alt+S scan  ·  Ctrl+Alt+A analyse  ·  Ctrl+Alt+Space show/hide\n"
+                                     f"Opinions only, not financial advice. Never places trades.  ·  v{APP_VERSION}",
+                          bg=C["bg"], fg=C["muted"], font=(FONT, 8), justify="center")
+        footer.pack(side="bottom", pady=(2, 8))
+        box.pack(side="bottom", fill="x", padx=12, pady=(8, 4))
+        self._input_box = box
         self.send_btn = self._btn(box, "Send", self.send_chat, "primary")
         self.send_btn.pack(side="right", padx=6, pady=6)
         self.entry = tk.Text(box, height=2, wrap="word", font=(FONT, 10), bg=C["field"], fg=C["text"],
@@ -217,9 +233,7 @@ class Panel(tk.Tk):
         self.entry.pack(side="left", fill="x", expand=True)
         self.entry.bind("<Return>", self._on_enter)
 
-        tk.Label(self, text="Ctrl+Alt+S scan  ·  Ctrl+Alt+A analyse  ·  Ctrl+Alt+Space show/hide\n"
-                            f"Opinions only, not financial advice. Never places trades.  ·  v{APP_VERSION}",
-                 bg=C["bg"], fg=C["muted"], font=(FONT, 8), justify="center").pack(pady=(2, 8))
+        self._chat_wrap.pack(fill="both", expand=True, padx=12, pady=4)  # packed last: takes the leftover space
 
     # ---------- updates ----------
     def check_updates(self):
@@ -380,6 +394,51 @@ class Panel(tk.Tk):
             self.convo = advisor.Conversation(advisor.make_provider(self.cfg))
         return self.convo
 
+    # ---------- greeting & suggestions ----------
+    def _greet(self):
+        import datetime
+        h = datetime.datetime.now().hour
+        part = "Good morning" if 5 <= h < 12 else "Good afternoon" if h < 18 else "Good evening"
+        self.out.config(state="normal")
+        self.out.insert("end", f"{part}! 👋\n", "greet")
+        self.out.insert("end", "What are we trading today?\n", "ask")
+        self.out.insert("end", "Scan your chart, or tap a question below to get started.\n", "sys")
+        self.out.config(state="disabled")
+        self._show_suggestions()
+
+    def _suggestions(self):
+        inst = self._current()
+        thing = inst.describe().split(" (")[0] if inst else "gold"
+        return [
+            "Give me a summary of today's economic and political news that could move share prices",
+            f"What's moving {thing} today, and should I be looking to buy or sell?",
+            "What big market events are coming up this week, and which assets could they hit?",
+        ]
+
+    def _show_suggestions(self):
+        for w in self.chips.winfo_children():
+            w.destroy()
+        for q in self._suggestions():
+            chip = tk.Label(self.chips, text="💬  " + q, bg=C["chip"], fg=C["text"], font=(FONT, 9),
+                            anchor="w", justify="left", wraplength=WIDTH - 60, padx=12, pady=7,
+                            cursor="hand2", highlightthickness=1, highlightbackground=C["line"])
+            chip.pack(fill="x", pady=3)
+            chip.bind("<Button-1>", lambda e, q=q: self._ask_suggestion(q))
+            chip.bind("<Enter>", lambda e, c=chip: c.config(bg=C["line"], highlightbackground=C["accent"]))
+            chip.bind("<Leave>", lambda e, c=chip: c.config(bg=C["chip"], highlightbackground=C["line"]))
+        if not self.chips.winfo_ismapped():
+            self.chips.pack(side="bottom", fill="x", padx=12, pady=(8, 0), after=self._input_box)
+
+    def _hide_suggestions(self):
+        self.chips.pack_forget()
+
+    def _ask_suggestion(self, q):
+        if self.busy:
+            return
+        self.entry.delete("1.0", "end")
+        self.entry.insert("1.0", q)
+        self.send_chat()
+
     def _show_mode(self):
         mode = ("Claude (paid, live web search)" if self.cfg["provider"] == "claude"
                 else "Gemini (free, news from Google News + Yahoo)")
@@ -405,7 +464,7 @@ class Panel(tk.Tk):
         self.out.config(state="normal")
         self.out.delete("1.0", "end")
         self.out.config(state="disabled")
-        self._say("sys", "New chat started.\n")
+        self._greet()
 
     def _start(self, job):
         if self.busy:
@@ -435,6 +494,7 @@ class Panel(tk.Tk):
         if not text or self.busy:
             return
         self.entry.delete("1.0", "end")
+        self._hide_suggestions()
         self._say("you", f"\nYou: {text}\n")
         inst, tf = self._current(), self.timeframe.get()
 
@@ -458,6 +518,7 @@ class Panel(tk.Tk):
                              "AAPL, or AAPL 190 C 2026-06-20.\n")
             return
         tf = self.timeframe.get()
+        self._hide_suggestions()
         self._say("you", f"\nAnalyse {inst.describe()} on {tf}\n")
 
         def job():
@@ -505,6 +566,7 @@ class Panel(tk.Tk):
         self.after(350, shoot)  # give Windows a moment to repaint without the panel
 
     def _analyse_image(self, img: bytes):
+        self._hide_suggestions()
         self._say("you", "\nScan my screen and analyse the chart\n")
         tf_now = self.timeframe.get()
         app_name = self.app_name.get()
@@ -629,6 +691,7 @@ def closest_timeframe(text):
 def main():
     if not desktop.claim_single_instance():
         return  # already running: that copy pops up instead
+    desktop.set_process_app_id()
     Panel().mainloop()
 
 

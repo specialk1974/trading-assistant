@@ -1,8 +1,8 @@
 {
- "version": "1.5.0",
- "notes": "Now a proper app: its own icon, Start menu and desktop shortcut you can pin to the taskbar.",
- "url": "https://raw.githubusercontent.com/specialk1974/trading-assistant/main/releases/app-1.5.0.zip",
- "sha256": "1a1634c1030b240f79b1f407b2c4de8d9fa28c544508f82060f5e6e6676e784d",
+ "version": "1.6.0",
+ "notes": "Your own logo in the taskbar, a greeting when you open the app, and suggested questions you can tap.",
+ "url": "https://raw.githubusercontent.com/specialk1974/trading-assistant/main/releases/app-1.6.0.zip",
+ "sha256": "8f90a6faf0ff7e939738837b3454bb99e5d51113269d246e51d0c778d4da6023",
  "min_runtime": 1,
  "download_page": "https://github.com/specialk1974/trading-assistant/releases/latest"
 }

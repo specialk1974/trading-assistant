@@ -91,3 +91,42 @@ def as_text(items: list[dict]) -> str:
     if not items:
         return "(no headlines could be fetched)"
     return "\n".join(f"- {i['title']} ({i['source']}, {i['date']})" for i in items)
+
+
+NEWS_WORDS = ("news", "today", "headline", "happening", "event", "fed", "ecb", "inflation", "cpi",
+              "jobs", "election", "tariff", "war", "politic", "econom", "earnings", "moving", "why is",
+              "why did", "this week", "summary", "summarise", "summarize", "update")
+
+
+def wants_news(question: str) -> bool:
+    q = question.lower()
+    return any(w in q for w in NEWS_WORDS)
+
+
+def cached(inst) -> list[dict] | None:
+    hit = _cache.get(inst.symbol)
+    return hit[1] if hit and time.time() - hit[0] < CACHE_SECONDS else None
+
+
+def market_headlines(question: str, inst=None) -> list[dict]:
+    """General market/political headlines (plus the instrument's own, if cached). Never raises."""
+    key = "__market__"
+    hit = _cache.get(key)
+    items = hit[1] if hit and time.time() - hit[0] < CACHE_SECONDS else None
+    if items is None:
+        items = []
+        for q, days in (("stock market OR Wall Street OR shares", 1),
+                        ("Fed OR ECB OR inflation OR jobs report OR GDP", 2),
+                        ("tariffs OR election OR sanctions OR geopolitics markets", 2)):
+            try:
+                items += google_news(q, days=days, limit=8)
+            except Exception:
+                pass
+        _cache[key] = (time.time(), items)
+    own = cached(inst) if inst else None
+    seen, out = set(), []
+    for i in (own or []) + items:
+        if i["title"] not in seen:
+            seen.add(i["title"])
+            out.append(i)
+    return out[:30]

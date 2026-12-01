@@ -79,11 +79,18 @@ small sizing and taking initial profit early. Skip the news section unless somet
 appears in headlines.
 
 CHAT MODE: Use the layout above only for a full analysis request (a message containing a
-strategy report). For any other message, the trader is chatting with you in a small side
-panel: answer conversationally in a few short lines, plain text, no markdown headings.
-Each chat message starts with a [Panel: ...] note giving the instrument currently on screen;
-use it and the most recent strategy report in the conversation as context. Say plainly when
-you don't know."""
+strategy report). Every other message is normal chat, and there you should talk like a friendly,
+natural AI assistant, the way a knowledgeable friend who trades would text back:
+- Answer exactly what was asked, directly, in your own words. Match the length to the question:
+  a quick question gets 1-3 sentences; "explain" or "summarise" can get a short list.
+- Any topic is fine: trading, markets, how an indicator works, general questions, small talk.
+- Remember the whole conversation and build on it; follow-ups like "and gold?" or "why?" refer
+  to what was just discussed.
+- Plain text only: no markdown symbols like ** or #. Use simple "- " bullets when a list helps.
+- When it helps, end with one short, natural follow-up question or offer.
+Each chat message starts with a [Panel: ...] note giving the instrument on screen; use it only
+when relevant, and never mention the note itself. If headlines are included, use them for news
+questions and name the sources. Say plainly when you don't know or the headlines don't cover it."""
 
 NEWS_STEP_SEARCH = ("Search the web for news from the last 48 hours and scheduled events in the next "
                     "7 days that could move this instrument: central banks, economic data, earnings "
@@ -296,8 +303,17 @@ class Conversation:
     def ask(self, question: str, inst, timeframe: str, on_text: Callable[[str], None]) -> str:
         now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
         on_screen = inst.describe() if inst else "nothing detected"
+        extra = ""
+        if not self.provider.has_web_search:
+            if news.wants_news(question):  # a news question: fetch market headlines (quick)
+                extra = "\n\nRECENT HEADLINES:\n" + news.as_text(news.market_headlines(question, inst))
+            else:  # otherwise only what's already cached, so replies start instantly
+                cached = news.cached(inst) if inst else None
+                if cached and self._news_for != inst.symbol:
+                    self._news_for = inst.symbol
+                    extra = "\n\nRECENT HEADLINES:\n" + news.as_text(cached)
         return self._send(f"[Panel: on screen {on_screen}, timeframe {timeframe}, time {now}]\n{question}"
-                          + self._headlines(inst), on_text)
+                          + extra, on_text)
 
     def clear(self):
         self.messages = []

@@ -1,8 +1,8 @@
 {
- "version": "1.6.0",
- "notes": "Your own logo in the taskbar, a greeting when you open the app, and suggested questions you can tap.",
- "url": "https://raw.githubusercontent.com/specialk1974/trading-assistant/main/releases/app-1.6.0.zip",
- "sha256": "8f90a6faf0ff7e939738837b3454bb99e5d51113269d246e51d0c778d4da6023",
+ "version": "1.7.0",
+ "notes": "Smoother chat: rounded message bubbles, animated typing dots, faster and more natural replies.",
+ "url": "https://raw.githubusercontent.com/specialk1974/trading-assistant/main/releases/app-1.7.0.zip",
+ "sha256": "6cebb39d36b82738568b258fe9ccb968f27a0c81d45db768998e1256ed738245",
  "min_runtime": 1,
  "download_page": "https://github.com/specialk1974/trading-assistant/releases/latest"
 }

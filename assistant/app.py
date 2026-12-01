@@ -14,7 +14,7 @@ import tkinter as tk
 from tkinter import ttk
 from tkinter.scrolledtext import ScrolledText
 
-from . import advisor, apps, capture, desktop, instrument, news, settings, strategies, updater
+from . import advisor, apps, capture, desktop, instrument, news, settings, strategies, ui, updater
 from .version import APP_VERSION
 
 TITLE = "Trading Assistant"
@@ -142,7 +142,7 @@ class Panel(tk.Tk):
         self.update_btn.pack(side="right", padx=8, pady=6)
 
         # instrument card
-        card = tk.Frame(self, bg=C["card"], highlightthickness=1, highlightbackground=C["line"])
+        card = tk.Frame(self, bg=C["card"], highlightthickness=0)
         card.pack(fill="x", padx=12, pady=4)
         self._card = card
         row = tk.Frame(card, bg=C["card"])
@@ -186,12 +186,12 @@ class Panel(tk.Tk):
         self._btn(bar, "New chat", self.new_chat).pack(side="left")
 
         # chat
-        wrap = tk.Frame(self, bg=C["card"], highlightthickness=1, highlightbackground=C["line"])
+        wrap = tk.Frame(self, bg=C["bg"], highlightthickness=0)
         self._chat_wrap = wrap
         sb = ttk.Scrollbar(wrap, orient="vertical")
         sb.pack(side="right", fill="y")
-        self.out = tk.Text(wrap, wrap="word", font=(FONT, 10), state="disabled", bg=C["card"], fg=C["text"],
-                           relief="flat", padx=12, pady=10, yscrollcommand=sb.set, cursor="arrow",
+        self.out = tk.Text(wrap, wrap="word", font=(FONT, 10), state="disabled", bg=C["bg"], fg=C["text"],
+                           relief="flat", padx=12, pady=10, yscrollcommand=lambda a, b: self._autoscrollbar(sb, a, b), cursor="arrow",
                            selectbackground=C["accent"], spacing3=2, highlightthickness=0)
         self.out.pack(fill="both", expand=True)
         sb.config(command=self.out.yview)
@@ -200,6 +200,10 @@ class Panel(tk.Tk):
                      lmargin1=60, lmargin2=60, rmargin=4, spacing1=10, spacing3=6)
         o.tag_config("ai", foreground=C["text"], lmargin1=2, lmargin2=2, spacing1=2)
         o.tag_config("sys", foreground=C["muted"], font=(FONT, 9))
+        o.tag_config("typing", foreground=C["muted"], font=(FONT, 12, "bold"), spacing1=8)
+        o.tag_config("right", justify="right", spacing1=10, spacing3=6, rmargin=2)
+        for i in range(3):
+            o.tag_config(f"dot{i}", foreground=C["muted"])
         o.tag_config("greet", foreground=C["text"], font=(FONT, 16, "bold"), spacing1=6)
         o.tag_config("ask", foreground=C["accent_hi"], font=(FONT, 12, "bold"), spacing3=4)
         o.tag_config("sig_up", foreground=C["green"], font=(FONT, 9))
@@ -218,20 +222,21 @@ class Panel(tk.Tk):
         self.chips = tk.Frame(self, bg=C["bg"])
 
         # input
-        box = tk.Frame(self, bg=C["field"], highlightthickness=1, highlightbackground=C["line"],
-                       highlightcolor=C["accent"])
+        box = ui.RoundBox(self, bg=C["bg"], fill=C["field"], border=C["line"], focus_border=C["accent"])
         footer = tk.Label(self, text="Ctrl+Alt+S scan  ·  Ctrl+Alt+A analyse  ·  Ctrl+Alt+Space show/hide\n"
                                      f"Opinions only, not financial advice. Never places trades.  ·  v{APP_VERSION}",
                           bg=C["bg"], fg=C["muted"], font=(FONT, 8), justify="center")
         footer.pack(side="bottom", pady=(2, 8))
         box.pack(side="bottom", fill="x", padx=12, pady=(8, 4))
         self._input_box = box
-        self.send_btn = self._btn(box, "Send", self.send_chat, "primary")
-        self.send_btn.pack(side="right", padx=6, pady=6)
+        self.send_btn = ui.RoundButton(box, "↑", self.send_chat, bg=C["field"], fill=C["accent"],
+                                       hover=C["accent_hi"], fg="#ffffff", font=(FONT, 13, "bold"))
         self.entry = tk.Text(box, height=2, wrap="word", font=(FONT, 10), bg=C["field"], fg=C["text"],
-                             insertbackground=C["text"], relief="flat", padx=10, pady=8, highlightthickness=0)
-        self.entry.pack(side="left", fill="x", expand=True)
+                             insertbackground=C["text"], relief="flat", padx=4, pady=4, highlightthickness=0)
+        box.host(self.entry, right=self.send_btn)
         self.entry.bind("<Return>", self._on_enter)
+        self.entry.bind("<FocusIn>", lambda e: box.set_focus(True))
+        self.entry.bind("<FocusOut>", lambda e: box.set_focus(False))
 
         self._chat_wrap.pack(fill="both", expand=True, padx=12, pady=4)  # packed last: takes the leftover space
 
@@ -295,7 +300,45 @@ class Panel(tk.Tk):
         self.out.config(state="normal")
         self.out.insert("end", text, tag)
         self.out.config(state="disabled")
-        self.out.see("end")
+        self._scroll_to_end()
+
+    @staticmethod
+    def _autoscrollbar(sb, first, last):
+        """Only show the scrollbar when the chat is longer than the window."""
+        if float(first) <= 0.0 and float(last) >= 1.0:
+            sb.pack_forget()
+        elif not sb.winfo_ismapped():
+            sb.pack(side="right", fill="y", before=sb.master.winfo_children()[-1])
+        sb.set(first, last)
+
+    def _scroll_to_end(self):
+        """Glide to the newest message instead of jumping."""
+        if getattr(self, "_scrolling", False):
+            return
+        self._scrolling = True
+
+        def step():
+            top, bottom = self.out.yview()
+            if bottom >= 0.999:
+                self._scrolling = False
+                return
+            self.out.yview_moveto(top + max((1.0 - bottom) * 0.35, 0.002))
+            self.after(16, step)
+        self.after(16, step)
+
+    def _user_bubble(self, text):
+        width = self.out.winfo_width()
+        width = width if width > 100 else WIDTH - 60
+        b = ui.Bubble(self.out, text, int(width * 0.78), bg=C["bg"], fill=C["you"], fg="#ffffff",
+                      font=(FONT, 10))
+        self.out.config(state="normal")
+        self.out.insert("end", "\n", "ai")
+        self.out.window_create("end", window=b)
+        self.out.insert("end", "\n", "right")
+        # right-align the line holding the bubble
+        self.out.tag_add("right", "end-2l linestart", "end-1c")
+        self.out.config(state="disabled")
+        self._scroll_to_end()
 
     def _signals(self, signals):
         for s in signals:
@@ -368,6 +411,12 @@ class Panel(tk.Tk):
             self.badge.config(bg="#a855f7")
             return
         self.kind.set(inst.asset_class.upper() if inst else "UNKNOWN")
+        if getattr(self, "_prefetch", None):
+            self.after_cancel(self._prefetch)
+        if inst and self.cfg.get("provider") != "claude" and news.cached(inst) is None:
+            # fetch headlines in the background once typing settles, so chat replies start instantly
+            self._prefetch = self.after(1500, lambda: threading.Thread(
+                target=news.headlines, args=(inst,), daemon=True).start())
         self.badge.config(bg=BADGE.get(inst.asset_class, C["line"]) if inst else C["line"])
 
     def _poll_window(self):
@@ -419,13 +468,10 @@ class Panel(tk.Tk):
         for w in self.chips.winfo_children():
             w.destroy()
         for q in self._suggestions():
-            chip = tk.Label(self.chips, text="💬  " + q, bg=C["chip"], fg=C["text"], font=(FONT, 9),
-                            anchor="w", justify="left", wraplength=WIDTH - 60, padx=12, pady=7,
-                            cursor="hand2", highlightthickness=1, highlightbackground=C["line"])
+            chip = ui.Pill(self.chips, q, lambda q=q: self._ask_suggestion(q), bg=C["bg"], fill=C["chip"],
+                           hover=C["field"], border=C["line"], hover_border=C["accent"], fg=C["text"],
+                           font=(FONT, 9))
             chip.pack(fill="x", pady=3)
-            chip.bind("<Button-1>", lambda e, q=q: self._ask_suggestion(q))
-            chip.bind("<Enter>", lambda e, c=chip: c.config(bg=C["line"], highlightbackground=C["accent"]))
-            chip.bind("<Leave>", lambda e, c=chip: c.config(bg=C["chip"], highlightbackground=C["line"]))
         if not self.chips.winfo_ismapped():
             self.chips.pack(side="bottom", fill="x", padx=12, pady=(8, 0), after=self._input_box)
 
@@ -438,6 +484,38 @@ class Panel(tk.Tk):
         self.entry.delete("1.0", "end")
         self.entry.insert("1.0", q)
         self.send_chat()
+
+    def _show_typing(self):
+        self.out.config(state="normal")
+        self.out.insert("end", "\n", "typing")
+        for i in range(3):
+            self.out.insert("end", "●", ("typing", f"dot{i}"))
+            self.out.insert("end", "  ", "typing")
+        self.out.insert("end", "\n", "typing")
+        self.out.config(state="disabled")
+        self._scroll_to_end()
+        self._typing = True
+        self._dot_frame = 0
+        self._animate_dots()
+
+    def _animate_dots(self):
+        if not getattr(self, "_typing", False):
+            return
+        for i in range(3):  # a soft wave across the three dots
+            on = (self._dot_frame % 3) == i
+            self.out.tag_config(f"dot{i}", foreground=C["accent_hi"] if on else C["line"])
+        self._dot_frame += 1
+        self.after(280, self._animate_dots)
+
+    def _hide_typing(self):
+        if getattr(self, "_typing", False):
+            r = self.out.tag_ranges("typing")
+            if r:
+                self.out.config(state="normal")
+                self.out.delete(r[0], r[-1])
+                self.out.insert(r[0], "\n", "ai")
+                self.out.config(state="disabled")
+            self._typing = False
 
     def _show_mode(self):
         mode = ("Claude (paid, live web search)" if self.cfg["provider"] == "claude"
@@ -471,7 +549,7 @@ class Panel(tk.Tk):
             return
         self.busy = True
         self.analyse_btn.config(state="disabled")
-        self.send_btn.config(state="disabled")
+        self.send_btn.config_state(False)
         self.scan_btn.config(state="disabled")
 
         def work():
@@ -495,11 +573,12 @@ class Panel(tk.Tk):
             return
         self.entry.delete("1.0", "end")
         self._hide_suggestions()
-        self._say("you", f"\nYou: {text}\n")
+        self._user_bubble(text)
         inst, tf = self._current(), self.timeframe.get()
 
+        self._show_typing()
+
         def job():
-            self.q.put(("ai", "\n"))
             self._conversation().ask(text, inst, tf, lambda t: self.q.put(("ai", t)))
             self.q.put(("ai", "\n"))
 
@@ -519,7 +598,7 @@ class Panel(tk.Tk):
             return
         tf = self.timeframe.get()
         self._hide_suggestions()
-        self._say("you", f"\nAnalyse {inst.describe()} on {tf}\n")
+        self._user_bubble(f"Analyse {inst.describe()} on {tf}")
 
         def job():
             self.q.put(("sys", "Running strategies…\n"))
@@ -567,7 +646,7 @@ class Panel(tk.Tk):
 
     def _analyse_image(self, img: bytes):
         self._hide_suggestions()
-        self._say("you", "\nScan my screen and analyse the chart\n")
+        self._user_bubble("Scan my chart and analyse it")
         tf_now = self.timeframe.get()
         app_name = self.app_name.get()
         app = apps.get(app_name)
@@ -630,13 +709,17 @@ class Panel(tk.Tk):
         try:
             while True:
                 kind, val = self.q.get_nowait()
-                if kind in ("ai", "sys", "sig_up", "sig_dn", "sig_flat"):
+                if kind == "ai":
+                    self._hide_typing()
+                    self._say("ai", clean_markdown(val))
+                elif kind in ("sys", "sig_up", "sig_dn", "sig_flat"):
                     self._say(kind, val)
                 elif kind == "done":
+                    self._hide_typing()
                     self._highlight()
                     self.busy = False
                     self.analyse_btn.config(state="normal")
-                    self.send_btn.config(state="normal")
+                    self.send_btn.config_state(True)
                     self.scan_btn.config(state="normal")
                 elif kind == "update":
                     self._show_update(val)
@@ -664,6 +747,14 @@ class Panel(tk.Tk):
         except queue.Empty:
             pass
         self.after(50, self._drain)
+
+
+def clean_markdown(text: str) -> str:
+    """The panel shows plain text: drop markdown symbols the AI sometimes adds."""
+    import re
+    text = text.replace("**", "").replace("__", "")
+    text = re.sub(r"(?m)^#{1,6}\s*", "", text)
+    return re.sub(r"(?m)^(\s*)[*•]\s+", r"\1- ", text)
 
 
 def closest_timeframe(text):

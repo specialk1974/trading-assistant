@@ -145,15 +145,22 @@ def s_after_analysis():
     check("analysis with real strategies", "ENTER LONG" in chat_text())
     # screen capture: a Notepad window should be found and grabbed
     import subprocess
-    np = subprocess.Popen(["notepad.exe"])
-    time.sleep(2.5)
+    fake = ("import tkinter as tk; r=tk.Tk(); r.title('XAUUSD 3,690 ▲ Gold Spot / U.S. Dollar - TradingView'); "
+            "r.geometry('900x600+500+100'); c=tk.Canvas(r,bg='#131722'); c.pack(fill='both',expand=1); "
+            "[c.create_line(i*9,300-((i*37)%140),i*9+9,300-(((i+1)*37)%140),fill='#26a69a',width=2) for i in range(95)]; "
+            "r.after(20000,r.destroy); r.mainloop()")
+    np = subprocess.Popen([sys.executable, "-c", fake])
+    time.sleep(4)
     try:
-        rect, title = capture.find_window(["notepad"])
-        check("find_window finds Notepad", bool(rect), title)
+        rect, title = capture.find_window(["tradingview"])
+        check("find_window finds a TradingView window", bool(rect), title)
         img = capture.grab(rect) if rect else None
         check("grab window screenshot", bool(img) and len(img) > 1000, f"{len(img or b'')} bytes")
         if img:
-            open(os.path.join(OUT, f"run{RUN}_07_grab_notepad.png"), "wb").write(img)
+            open(os.path.join(OUT, f"run{RUN}_07_grab_window.png"), "wb").write(img)
+        from assistant import instrument
+        inst = instrument.detect(title) if title else None
+        check("instrument detected from window title", bool(inst) and inst.symbol == "XAUUSD", inst and inst.symbol)
         top = capture.top_window()
         check("top_window", bool(top[0]), top[1])
         full = capture.grab_screen(capture.own_window_rect(p))

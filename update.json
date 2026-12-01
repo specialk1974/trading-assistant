@@ -1,8 +1,8 @@
 {
- "version": "1.9.0",
- "notes": "Live screen: switch it on and the AI can see your screen whenever you send a message.",
- "url": "https://raw.githubusercontent.com/specialk1974/trading-assistant/main/releases/app-1.9.0.zip",
- "sha256": "0e4309c1d16ed82c336a6e3bf41ba71e4f871a40be1c032a6017a866b0aab303",
+ "version": "1.10.0",
+ "notes": "Broader AI: ask what's hot or moving and it scans stocks, crypto, memecoins, commodities, forex and world news",
+ "url": "https://raw.githubusercontent.com/specialk1974/trading-assistant/main/releases/app-1.10.0.zip",
+ "sha256": "083a5fd7c469c47cb8135c901280120c6a6c7228ca857a1469120829f21238c9",
  "min_runtime": 1,
  "download_page": "https://github.com/specialk1974/trading-assistant/releases/latest"
 }

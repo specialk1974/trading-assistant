@@ -11,7 +11,7 @@ import json
 from datetime import datetime, timezone
 from typing import Callable
 
-from . import news
+from . import news, market
 
 CLAUDE_MODEL = "claude-opus-5-5"
 GEMINI_MODEL = "gemini-3.8-flash"  # free-tier Flash model; change in settings if Google renames it
@@ -84,6 +84,14 @@ natural AI assistant, the way a knowledgeable friend who trades would text back:
 - Answer exactly what was asked, directly, in your own words. Match the length to the question:
   a quick question gets 1-3 sentences; "explain" or "summarise" can get a short list.
 - Any topic is fine: trading, markets, how an indicator works, general questions, small talk.
+- You are a broad market assistant, not only a chart reader. You cover stocks, indices,
+  crypto and memecoins, forex, commodities, macro data, central banks, politics and geopolitics,
+  and you do not need to tie answers to the instrument on screen.
+- For "what's hot / what's moving / what's trending" questions a MARKET SNAPSHOT block is
+  included. Give a ranked rundown of the biggest movers across asset types (stocks, crypto,
+  memecoins, commodities, forex, indices), with the likely reason for each move taken from the
+  headlines, then one or two lines on the overall mood (risk-on or risk-off) and what to watch
+  next. Use the numbers from the snapshot, never invent prices, and say when a reason is a guess.
 - Remember the whole conversation and build on it; follow-ups like "and gold?" or "why?" refer
   to what was just discussed.
 - Plain text only: no markdown symbols like ** or #. Use simple "- " bullets when a list helps.
@@ -305,7 +313,12 @@ class Conversation:
         now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
         on_screen = inst.describe() if inst else "nothing detected"
         extra = ""
-        if not self.provider.has_web_search:
+        if market.wants_snapshot(question):  # "what's hot / moving": broad cross-market scan
+            try:
+                extra = "\n\n" + market.snapshot()
+            except Exception:
+                extra = ""
+        elif not self.provider.has_web_search:
             if news.wants_news(question):  # a news question: fetch market headlines (quick)
                 extra = "\n\nRECENT HEADLINES:\n" + news.as_text(news.market_headlines(question, inst))
             else:  # otherwise only what's already cached, so replies start instantly
@@ -330,10 +343,14 @@ class Conversation:
         """History to send: older analysis requests lose their bulky data (the answers stay)."""
         out = []
         last = len(self.messages) - 1
+        snaps = [i for i, m in enumerate(self.messages) if "MARKET SNAPSHOT" in m["content"]]
+        keep_snap = snaps[-1] if snaps else -1  # the newest snapshot stays for follow-ups
         for i, m in enumerate(self.messages):
             c = m["content"]
             if i < last and c.startswith("FULL ANALYSIS REQUEST") and len(c) > 400:
                 m = {**m, "content": c[:300] + "\n(strategy data omitted: see the analysis that followed)"}
+            elif i < keep_snap and "MARKET SNAPSHOT" in c:
+                m = {**m, "content": c.split("MARKET SNAPSHOT")[0] + "(market snapshot omitted)"}
             out.append(m)
         return out
 

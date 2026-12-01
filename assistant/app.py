@@ -500,11 +500,11 @@ class Panel(tk.Tk):
         return [
             "Give me a summary of today's economic and political news that could move share prices",
             f"What's moving {thing} today, and should I be looking to buy or sell?",
-            "What big market events are coming up this week, and which assets could they hit?",
+            "What's hot in the markets right now?",
         ] if not self.live else [
             "What can you see on my screen right now?",
             "Give me a summary of today's economic and political news that could move share prices",
-            f"What's moving {thing} today, and should I be looking to buy or sell?",
+            "What's hot in the markets right now?",
         ]
 
     def _show_suggestions(self):

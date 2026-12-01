@@ -1,3 +1,4 @@
+1 ICON "app.ico"
 1 VERSIONINFO
 FILEVERSION 1,0,0,0
 PRODUCTVERSION 1,0,0,0
@@ -6,7 +7,7 @@ BEGIN
   BEGIN
     BLOCK "040904b0"
     BEGIN
-      VALUE "FileDescription", "Trading Assistant"
+      VALUE "FileDescription", "Trading Assistant Setup"
       VALUE "ProductName", "Trading Assistant"
       VALUE "FileVersion", "1.0.0"
     END

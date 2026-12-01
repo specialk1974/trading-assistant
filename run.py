@@ -58,7 +58,12 @@ except Exception:
     if upd is None:
         show_error()
         raise SystemExit(1)
-    # the update is broken: switch it off and use the bundled copy
+    # the update is broken: switch it off and use the bundled copy (log why)
+    try:
+        LOG.parent.mkdir(parents=True, exist_ok=True)
+        LOG.write_text("Update failed to start:\n" + traceback.format_exc(), encoding="utf-8")
+    except OSError:
+        pass
     try:
         (UPDATES / "current.txt").unlink()
     except OSError:

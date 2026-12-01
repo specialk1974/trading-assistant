@@ -86,7 +86,10 @@ def logo_png(size: int = 22) -> Path | None:
 def _shortcut_targets():
     start = Path(os.environ.get("APPDATA", "")) / "Microsoft" / "Windows" / "Start Menu" / "Programs"
     desktop = Path(os.environ.get("USERPROFILE", Path.home())) / "Desktop"
-    return [p for p in (start / f"{NAME}.lnk", desktop / f"{NAME}.lnk") if p.parent.exists()]
+    pinned = (Path(os.environ.get("APPDATA", "")) / "Microsoft" / "Internet Explorer" / "Quick Launch"
+              / "User Pinned" / "TaskBar" / f"{NAME}.lnk")
+    out = [p for p in (start / f"{NAME}.lnk", desktop / f"{NAME}.lnk") if p.parent.exists()]
+    return out + ([pinned] if pinned.exists() else [])  # repoint an old taskbar pin too
 
 
 def ensure_shortcuts():
@@ -100,7 +103,7 @@ def ensure_shortcuts():
     if not target.exists() or run_py.suffix != ".py":
         return
     stamp = DATA / "shortcut.txt"
-    want = f"{target}|{run_py}|{APP_ID}|2"
+    want = f"{target}|{run_py}|{APP_ID}|3"
     if stamp.exists() and stamp.read_text(encoding="utf-8") == want and all(p.exists() for p in _shortcut_targets()):
         return
     icon = make_icon()

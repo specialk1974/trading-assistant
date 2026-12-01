@@ -2,7 +2,7 @@
  "version": "1.10.0",
  "notes": "Broader AI: ask what's hot or moving and it scans stocks, crypto, memecoins, commodities, forex and world news",
  "url": "https://raw.githubusercontent.com/specialk1974/trading-assistant/main/releases/app-1.10.0.zip",
- "sha256": "083a5fd7c469c47cb8135c901280120c6a6c7228ca857a1469120829f21238c9",
+ "sha256": "971b6d512ec436a7760d62876e1ad26ae543d320ab4a613a7822eef1e8fd11c3",
  "min_runtime": 1,
- "download_page": "https://github.com/specialk1974/trading-assistant/releases/latest"
+ "download_page": "https://github.com/specialk1974/trading-assistant/raw/main/downloads/TradingAssistantSetup-1.10.0.exe"
 }

@@ -148,3 +148,50 @@ def find_window(keywords: list[str]):
     r = wintypes.RECT()
     user32.GetWindowRect(hwnd, ctypes.byref(r))
     return (r.left, r.top, r.right, r.bottom), title
+
+
+def grab_screen(hide_rect=None) -> bytes:
+    """JPEG of what the user sees: the monitor they're working on (all monitors if unsure),
+    with this panel's area blanked out so the AI isn't confused by it."""
+    from PIL import ImageDraw, ImageGrab
+    img = ImageGrab.grab(all_screens=True).convert("RGB")
+    ox = oy = 0
+    if sys.platform == "win32":
+        import ctypes
+        from ctypes import wintypes
+        user32 = ctypes.windll.user32
+        ox, oy = user32.GetSystemMetrics(76), user32.GetSystemMetrics(77)
+        if hide_rect:
+            l, t, r, b = hide_rect
+            ImageDraw.Draw(img).rectangle((l - ox, t - oy, r - ox, b - oy), fill=(20, 24, 33))
+        # with several monitors, keep only the one showing the front window
+        front, _ = top_window()
+        if front and img.width > img.height * 2.2:
+            class MONITORINFO(ctypes.Structure):
+                _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT),
+                            ("rcWork", wintypes.RECT), ("dwFlags", wintypes.DWORD)]
+            rc = wintypes.RECT(*front)
+            mon = user32.MonitorFromRect(ctypes.byref(rc), 2)  # MONITOR_DEFAULTTONEAREST
+            mi = MONITORINFO()
+            mi.cbSize = ctypes.sizeof(MONITORINFO)
+            if user32.GetMonitorInfoW(mon, ctypes.byref(mi)):
+                m = mi.rcMonitor
+                img = img.crop((m.left - ox, m.top - oy, m.right - ox, m.bottom - oy))
+    scale = 1600 / max(img.size)
+    if scale < 1:
+        img = img.resize((int(img.width * scale), int(img.height * scale)))
+    buf = io.BytesIO()
+    img.save(buf, "JPEG", quality=80)
+    return buf.getvalue()
+
+
+def own_window_rect(tk_widget):
+    """Screen rect of the panel (physical pixels, same as the screenshots)."""
+    if sys.platform != "win32":
+        return None
+    ctypes, wintypes, user32 = _api()
+    hwnd = user32.GetAncestor(tk_widget.winfo_id(), 2)  # GA_ROOT
+    r = wintypes.RECT()
+    if hwnd and user32.GetWindowRect(hwnd, ctypes.byref(r)):
+        return r.left, r.top, r.right, r.bottom
+    return None

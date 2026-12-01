@@ -61,6 +61,7 @@ class Panel(tk.Tk):
         self.timeframe = tk.StringVar(value="1D")
         self.auto = tk.BooleanVar(value=True)
         self.status = tk.StringVar(value="Watching the active window…")
+        self.live = bool(self.cfg.get("live_screen", False))
         self.app_name = tk.StringVar(value=self.cfg.get("trading_app", apps.AUTO))
         if self.app_name.get() not in apps.NAMES:
             self.app_name.set(apps.AUTO)
@@ -186,6 +187,16 @@ class Panel(tk.Tk):
         self.analyse_btn.pack(side="left", padx=(0, 6))
         self._btn(bar, "New chat", self.new_chat).pack(side="left")
 
+        # live screen switch
+        live = tk.Frame(self, bg=C["bg"])
+        live.pack(fill="x", padx=12, pady=(0, 4))
+        self.live_btn = tk.Label(live, text="", bg=C["bg"], font=(FONT, 9, "bold"), cursor="hand2", padx=2)
+        self.live_btn.pack(side="left")
+        self.live_btn.bind("<Button-1>", lambda e: self.toggle_live())
+        self.live_note = tk.Label(live, text="", bg=C["bg"], fg=C["muted"], font=(FONT, 8))
+        self.live_note.pack(side="left", padx=6)
+        self._paint_live()
+
         # chat
         wrap = tk.Frame(self, bg=C["bg"], highlightthickness=0)
         self._chat_wrap = wrap
@@ -291,6 +302,23 @@ class Panel(tk.Tk):
             self.status.set("Watching the active window…")
         else:
             self.status.set(f"Scans will look for your {name} window.")
+
+    def toggle_live(self):
+        self.live = not self.live
+        self.cfg["live_screen"] = self.live
+        settings.save(self.cfg)
+        self._paint_live()
+        self._say("sys", "\nLive screen is ON: each message you send includes a picture of your screen "
+                         "(this panel is left out). Ask me anything about what you see.\n" if self.live else
+                         "\nLive screen is OFF: I can't see your screen unless you press Scan.\n")
+
+    def _paint_live(self):
+        if self.live:
+            self.live_btn.config(text="●  Live screen ON", fg=C["red"])
+            self.live_note.config(text="I see your screen with each message · tap to turn off")
+        else:
+            self.live_btn.config(text="○  Live screen off", fg=C["muted"])
+            self.live_note.config(text="tap to let me see your screen")
 
     def _paint_timeframes(self):
         for t, b in self.tf_buttons.items():
@@ -473,6 +501,10 @@ class Panel(tk.Tk):
             "Give me a summary of today's economic and political news that could move share prices",
             f"What's moving {thing} today, and should I be looking to buy or sell?",
             "What big market events are coming up this week, and which assets could they hit?",
+        ] if not self.live else [
+            "What can you see on my screen right now?",
+            "Give me a summary of today's economic and political news that could move share prices",
+            f"What's moving {thing} today, and should I be looking to buy or sell?",
         ]
 
     def _show_suggestions(self):
@@ -586,11 +618,19 @@ class Panel(tk.Tk):
         self._hide_suggestions()
         self._user_bubble(text)
         inst, tf = self._current(), self.timeframe.get()
+        panel_rect = capture.own_window_rect(self) if self.live else None
+        live = self.live
 
         self._show_typing()
 
         def job():
-            self._conversation().ask(text, inst, tf, lambda t: self.q.put(("ai", t)))
+            screen = None
+            if live:  # a fresh picture of the screen, with this panel blanked out
+                try:
+                    screen = capture.grab_screen(panel_rect)
+                except Exception as e:
+                    self.q.put(("sys", f"(Couldn't capture your screen: {e})\n"))
+            self._conversation().ask(text, inst, tf, lambda t: self.q.put(("ai", t)), screen=screen)
             self.q.put(("ai", "\n"))
 
         self._start(job)

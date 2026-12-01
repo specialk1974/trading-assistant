@@ -300,7 +300,8 @@ class Conversation:
         except ValueError:
             return {}
 
-    def ask(self, question: str, inst, timeframe: str, on_text: Callable[[str], None]) -> str:
+    def ask(self, question: str, inst, timeframe: str, on_text: Callable[[str], None],
+            screen: bytes | None = None) -> str:
         now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
         on_screen = inst.describe() if inst else "nothing detected"
         extra = ""
@@ -312,8 +313,10 @@ class Conversation:
                 if cached and self._news_for != inst.symbol:
                     self._news_for = inst.symbol
                     extra = "\n\nRECENT HEADLINES:\n" + news.as_text(cached)
+        live = ("\n(Live screen is ON: the attached image is what the trader sees right now. Use it when "
+                "the question is about their screen; otherwise just answer.)" if screen else "")
         return self._send(f"[Panel: on screen {on_screen}, timeframe {timeframe}, time {now}]\n{question}"
-                          + extra, on_text, fast=True)
+                          + live + extra, on_text, image=screen, fast=True)
 
     def clear(self):
         self.messages = []

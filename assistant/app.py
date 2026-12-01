@@ -16,6 +16,7 @@ from tkinter import ttk
 from tkinter.scrolledtext import ScrolledText
 
 from . import advisor, apps, capture, desktop, instrument, news, settings, strategies, ui, updater
+from . import profile, profile_ui
 from .version import APP_VERSION
 
 TITLE = "Trading Assistant"
@@ -25,10 +26,16 @@ HOTKEY_ANALYSE = "ctrl+alt+a"
 HOTKEY_SCAN = "ctrl+alt+s"
 FONT = "Segoe UI"
 C = {  # dark theme
-    "bg": "#0e121b", "card": "#151b27", "field": "#1d2535", "line": "#2a3447", "text": "#e6e9f0",
-    "muted": "#8a93a6", "accent": "#3b82f6", "accent_hi": "#60a5fa", "accent_bg": "#1e3a8a",
-    "you": "#25344f", "chip": "#18233a", "green": "#22c55e", "red": "#ef4444", "amber": "#f59e0b",
+    "bg": "#0a0e16", "card": "#121a29", "field": "#1a2335", "line": "#26314a", "text": "#e8ecf4",
+    "muted": "#8892a8", "accent": "#4f7cff", "accent_hi": "#7aa2ff", "accent_bg": "#1d2b5e",
+    "you": "#2a3b66", "chip": "#121a2a", "green": "#22c55e", "red": "#ef4444", "amber": "#f59e0b",
+    "ai": "#121a29", "ai_border": "#212c45", "violet": "#8b5cf6",
 }
+GRAD_USER = ["#3b6cf6", "#6d4aff"]           # trader's bubbles
+GRAD_HERO = ["#1f3fa8", "#5326b0", "#0d7a86"]  # greeting banner
+GRAD_HEAD = ["#0f1a35", "#1b1446", "#0a2733"]  # header bar
+GRAD_AI = ["#0ea5e9", "#7c3aed"]              # AI avatar
+GRAD_ME = ["#f59e0b", "#ec4899"]              # trader avatar
 BADGE = {"forex": "#3b82f6", "commodity": "#d97706", "futures": "#8b5cf6", "index": "#0ea5e9",
          "stock": "#10b981", "option": "#ec4899", "crypto": "#f59e0b"}
 
@@ -55,6 +62,13 @@ class Panel(tk.Tk):
         self._last_rect = None  # last trading window seen, for the Scan button
         self.convo: advisor.Conversation | None = None
         self.cfg = settings.load()
+        self.prof = profile.load()
+        self._card = None          # AI card currently being written
+        self._in_trailer = False   # hide the reply's follow-up/notes trailer while streaming
+        self._pend = ""
+        self._typing_card = None
+        self._embeds = []          # (kind, widget) of resizable things in the chat
+        self.onb = None            # onboarding state while getting to know the trader
 
         self.symbol = tk.StringVar()
         self.kind = tk.StringVar(value="—")
@@ -120,20 +134,19 @@ class Panel(tk.Tk):
 
     def _build(self):
         self._style()
-        # header
-        head = tk.Frame(self, bg=C["bg"])
-        head.pack(fill="x", padx=14, pady=(12, 6))
-        logo = desktop.logo_png(22)
+        # header: gradient bar with logo, live dot, the trader's avatar and window buttons
+        logo = desktop.logo_png(26)
+        self._logo = None
         if logo:
             try:
                 self._logo = tk.PhotoImage(file=str(logo))
-                tk.Label(head, image=self._logo, bg=C["bg"]).pack(side="left", padx=(0, 8))
             except tk.TclError:
-                logo = None
-        tk.Label(head, text=("" if logo else "◆ ") + "Trading Assistant", bg=C["bg"], fg=C["text"],
-                 font=(FONT, 12, "bold")).pack(side="left")
-        for text, cmd in (("✕", self.destroy), ("—", self.hide), ("⚙", self.open_settings)):
-            self._btn(head, text, cmd, "link").pack(side="right")
+                self._logo = None
+        self.head = tk.Canvas(self, bg=C["bg"], height=60, highlightthickness=0, bd=0)
+        self.head.pack(fill="x")
+        self.head.bind("<Configure>", lambda e: self._draw_header())
+        self._pulse_on = True
+        self.after(700, self._pulse)
 
         # update banner (shown when a new version exists)
         self.update_bar = tk.Frame(self, bg=C["accent_bg"])
@@ -151,6 +164,11 @@ class Panel(tk.Tk):
         row.pack(fill="x", padx=12, pady=(10, 2))
         tk.Entry(row, textvariable=self.symbol, bg=C["card"], fg=C["text"], insertbackground=C["text"],
                  relief="flat", font=(FONT, 18, "bold"), width=14, highlightthickness=0).pack(side="left")
+        self._ph = tk.Label(row, text="Type a symbol, or scan your chart", bg=C["card"], fg=C["muted"],
+                            font=(FONT, 11), cursor="xterm")
+        self._ph.bind("<Button-1>", lambda e: row.winfo_children()[0].focus_set())
+        self.symbol.trace_add("write", lambda *_: self._paint_placeholder())
+        self.after(50, self._paint_placeholder)
         self.badge = tk.Label(row, textvariable=self.kind, bg=C["line"], fg=C["text"], font=(FONT, 8, "bold"),
                               padx=8, pady=2)
         self.badge.pack(side="right")
@@ -181,11 +199,13 @@ class Panel(tk.Tk):
         # actions
         bar = tk.Frame(self, bg=C["bg"])
         bar.pack(fill="x", padx=12, pady=8)
-        self.scan_btn = self._btn(bar, "◉  Scan my chart", self.scan_screen, "primary")
+        self.scan_btn = self._btn(bar, "◉  Scan chart", self.scan_screen, "primary")
         self.scan_btn.pack(side="left", fill="x", expand=True, padx=(0, 6))
         self.analyse_btn = self._btn(bar, "Analyse", self.run_analysis)
         self.analyse_btn.pack(side="left", padx=(0, 6))
-        self._btn(bar, "New chat", self.new_chat).pack(side="left")
+        self.brief_btn = self._btn(bar, "☀ Briefing", self.run_briefing)
+        self.brief_btn.pack(side="left", padx=(0, 6))
+        self._btn(bar, "↺ New", self.new_chat).pack(side="left")
 
         # live screen switch
         live = tk.Frame(self, bg=C["bg"])
@@ -207,29 +227,8 @@ class Panel(tk.Tk):
                            selectbackground=C["accent"], spacing3=2, highlightthickness=0)
         self.out.pack(fill="both", expand=True)
         sb.config(command=self.out.yview)
-        o = self.out
-        o.tag_config("you", foreground="#ffffff", background=C["you"], font=(FONT, 10, "bold"),
-                     lmargin1=60, lmargin2=60, rmargin=4, spacing1=10, spacing3=6)
-        o.tag_config("ai", foreground=C["text"], lmargin1=2, lmargin2=2, spacing1=2)
-        o.tag_config("sys", foreground=C["muted"], font=(FONT, 9))
-        o.tag_config("tip", foreground=C["amber"], font=(FONT, 9))
-        o.tag_config("typing", foreground=C["muted"], font=(FONT, 12, "bold"), spacing1=8)
-        o.tag_config("right", justify="right", spacing1=10, spacing3=6, rmargin=2)
-        for i in range(3):
-            o.tag_config(f"dot{i}", foreground=C["muted"])
-        o.tag_config("greet", foreground=C["text"], font=(FONT, 16, "bold"), spacing1=6)
-        o.tag_config("ask", foreground=C["accent_hi"], font=(FONT, 12, "bold"), spacing3=4)
-        o.tag_config("sig_up", foreground=C["green"], font=(FONT, 9))
-        o.tag_config("sig_dn", foreground=C["red"], font=(FONT, 9))
-        o.tag_config("sig_flat", foreground=C["muted"], font=(FONT, 9))
-        o.tag_config("h", foreground=C["accent_hi"], font=(FONT, 9, "bold"), spacing1=8)
-        o.tag_config("long", foreground="#0b1a10", background=C["green"], font=(FONT, 11, "bold"))
-        o.tag_config("short", foreground="#ffffff", background=C["red"], font=(FONT, 11, "bold"))
-        o.tag_config("wait", foreground="#1a1203", background=C["amber"], font=(FONT, 11, "bold"))
-        o.tag_config("avoid", foreground="#ffffff", background="#6b7280", font=(FONT, 11, "bold"))
-        o.tag_config("stop", foreground=C["red"], font=(FONT, 10, "bold"))
-        o.tag_config("target", foreground=C["green"], font=(FONT, 10, "bold"))
-        o.tag_config("entry", foreground=C["accent_hi"], font=(FONT, 10, "bold"))
+        self._style_text(self.out)
+        self.out.bind("<Configure>", lambda e: self._on_chat_resize())
 
         # suggested questions (shown on a fresh chat)
         self.chips = tk.Frame(self, bg=C["bg"])
@@ -327,11 +326,14 @@ class Panel(tk.Tk):
                      activebackground=C["accent_hi"] if on else C["line"])
 
     def _say(self, tag, text):
-        self.out.config(state="normal")
-        self.out.insert("end", text, tag)
-        self.out.config(state="disabled")
+        o = self.out
+        o.config(state="normal")
+        if self._typing_card is not None and self._typing_card.winfo_exists():
+            o.insert(o.index(self._typing_card), text, tag)  # keep the typing dots last
+        else:
+            o.insert("end", text, tag)
+        o.config(state="disabled")
         self._scroll_to_end()
-
     @staticmethod
     def _autoscrollbar(sb, first, last):
         """Only show the scrollbar when the chat is longer than the window."""
@@ -357,31 +359,22 @@ class Panel(tk.Tk):
         self.after(16, step)
 
     def _user_bubble(self, text):
-        width = self.out.winfo_width()
-        width = width if width > 100 else WIDTH - 60
-        b = ui.Bubble(self.out, text, int(width * 0.78), bg=C["bg"], fill=C["you"], fg="#ffffff",
-                      font=(FONT, 10))
-        self.out.config(state="normal")
-        self.out.insert("end", "\n", "ai")
-        self.out.window_create("end", window=b)
-        self.out.insert("end", "\n", "right")
-        # right-align the line holding the bubble
-        self.out.tag_add("right", "end-2l linestart", "end-1c")
-        self.out.config(state="disabled")
-        self._scroll_to_end()
-
+        b = ui.Bubble(self.out, text, int(self._chat_width() * 0.8), bg=C["bg"], fill=C["you"], fg="#ffffff",
+                      font=(FONT, 10), gradient=GRAD_USER)
+        ui.forward_wheel(b, self.out)
+        self._embed(b, right=True, pady=4)
     def _signals(self, signals):
         for s in signals:
             tag, mark = ("sig_up", "▲") if s.vote > 0 else ("sig_dn", "▼") if s.vote < 0 else ("sig_flat", "•")
             self.q.put((tag, f"  {mark} {s.strategy}: {s.detail}\n"))
 
-    def _highlight(self):
-        """Colour the verdict, section headings and key levels in the latest answer."""
-        o = self.out
-        start = o.index("end-6000c")
+    def _highlight(self, o):
+        """Colour the verdict, section headings and key levels in an AI answer."""
+        start = "1.0"
         rules = [(r"ENTER LONG", "long"), (r"ENTER SHORT", "short"), (r"VERDICT: *WAIT\b", None),
                  (r"\bAVOID\b", "avoid"), (r"^(PLAN|TECHNICALS|NEWS & EVENTS|WHAT I SEE ON YOUR CHART|"
-                                           r"WHAT WOULD CHANGE MY MIND)\s*$", "h"),
+                                           r"WHAT WOULD CHANGE MY MIND|MARKET MOOD|YOUR MARKETS|ON THE RADAR|"
+                                           r"ONE IDEA TO WATCH)\s*:?\s*$", "h"),
                  (r"^Stop loss:", "stop"), (r"^Target 1:|Target 2:", "target"), (r"^Entry:", "entry")]
         for pat, tag in rules:
             idx = start
@@ -397,7 +390,6 @@ class Panel(tk.Tk):
                 else:
                     o.tag_add(tag, idx, end)
                 idx = end
-
     # ---------- show / hide ----------
     def hide(self):
         self.withdraw()
@@ -472,94 +464,89 @@ class Panel(tk.Tk):
     # ---------- chat & analysis ----------
     def _conversation(self):
         if self.convo is None:
-            self.convo = advisor.Conversation(advisor.make_provider(self.cfg))
+            self.convo = advisor.Conversation(advisor.make_provider(self.cfg), self.prof)
         return self.convo
 
     # ---------- greeting & suggestions ----------
     def _greet(self):
         import datetime
         h = datetime.datetime.now().hour
-        part = "Good morning" if 5 <= h < 12 else "Good afternoon" if h < 18 else "Good evening"
-        self.out.config(state="normal")
-        self.out.insert("end", f"{part}! 👋\n", "greet")
-        self.out.insert("end", "What are we trading today?\n", "ask")
-        self.out.insert("end", "Scan your chart, or tap a question below to get started.\n", "sys")
-        if os.environ.get("PYTHONHOME") and not getattr(self, "_tip_shown", False):
-            # started from the downloaded .exe (often inside WinRAR) rather than the installed shortcut
+        part = "Good morning" if 5 <= h < 12 else "Good afternoon" if 12 <= h < 18 else "Good evening"
+        p = self.prof
+        name = profile.first_name(p)
+        if p.get("done"):
+            sub = profile.greeting_line(p)
+            if p.get("goal_short"):
+                sub += f"\nGoal: {p['goal_short']}"
+            chips = (p.get("markets") or [])[:4] + ([p["style"].split(" (")[0]] if p.get("style") else [])
+        else:
+            sub = "I'm your AI trading partner. I read your charts, follow the news and help you plan every trade."
+            chips = []
+        hero = ui.HeroCard(self.out, self.out, C["bg"], GRAD_HERO, f"{part}{', ' + name if name else ''} 👋",
+                           sub, chips, font=FONT)
+        hero.set_width(self._chat_width() - 30)
+        self._embed(hero, pady=2)
+        self._embeds.append(("hero", hero))
+        if os.environ.get("PYTHONHOME") and not getattr(self, "_tip_shown", False) and not p.get("done"):
             self._tip_shown = True
-            self.out.insert("end", "\nTip: Trading Assistant is now installed on your PC. Next time, open it "
-                                   "from the Trading Assistant icon on your desktop or in the Start menu "
-                                   "(you can pin it to the taskbar). You can delete the zip you downloaded.\n",
-                            "tip")
-        self.out.config(state="disabled")
-        self._show_suggestions()
-
+            self._say("tip", "\nTip: Trading Assistant is installed on your PC. Next time open it from the "
+                             "Trading Assistant icon on your desktop, Start menu or taskbar.\n")
+        import datetime as _d
+        if not p.get("done") and p.get("skipped") != _d.date.today().isoformat():
+            self.after(400, self._onboard_intro)
+        else:
+            self._show_suggestions()
     def _suggestions(self):
-        inst = self._current()
-        thing = inst.describe().split(" (")[0] if inst else "gold"
-        return [
-            "Give me a summary of today's economic and political news that could move share prices",
-            f"What's moving {thing} today, and should I be looking to buy or sell?",
-            "What's hot in the markets right now?",
-        ] if not self.live else [
-            "What can you see on my screen right now?",
-            "Give me a summary of today's economic and political news that could move share prices",
-            "What's hot in the markets right now?",
-        ]
-
+        qs = profile.suggestions(self.prof)
+        if self.live:
+            qs = ["What can you see on my screen right now?"] + qs[:2]
+        return qs
     def _show_suggestions(self):
+        self._show_chips(self._suggestions())
+
+    def _show_chips(self, questions, follow=False, handler=None):
         for w in self.chips.winfo_children():
             w.destroy()
-        for q in self._suggestions():
-            chip = ui.Pill(self.chips, q, lambda q=q: self._ask_suggestion(q), bg=C["bg"], fill=C["chip"],
+        if follow:
+            tk.Label(self.chips, text="Ask next", bg=C["bg"], fg=C["muted"], font=(FONT, 8, "bold")).pack(anchor="w")
+        for q in questions:
+            act = (lambda q=q: handler(q)) if handler else (lambda q=q: self._ask_suggestion(q))
+            chip = ui.Pill(self.chips, ("↳  " + q) if follow else q, act, bg=C["bg"], fill=C["chip"],
                            hover=C["field"], border=C["line"], hover_border=C["accent"], fg=C["text"],
                            font=(FONT, 9))
-            chip.pack(fill="x", pady=3)
+            chip.pack(fill="x", pady=2)
         if not self.chips.winfo_ismapped():
             self.chips.pack(side="bottom", fill="x", padx=12, pady=(8, 0), after=self._input_box)
-
     def _hide_suggestions(self):
         self.chips.pack_forget()
 
     def _ask_suggestion(self, q):
-        if self.busy:
+        if self.busy or getattr(self, "_say_busy", False):
             return
+        if q.startswith("☀"):
+            return self.run_briefing()
         self.entry.delete("1.0", "end")
         self.entry.insert("1.0", q)
         self.send_chat()
-
     def _show_typing(self):
-        self.out.config(state="normal")
-        self.out.insert("end", "\n", "typing")
-        for i in range(3):
-            self.out.insert("end", "●", ("typing", f"dot{i}"))
-            self.out.insert("end", "  ", "typing")
-        self.out.insert("end", "\n", "typing")
-        self.out.config(state="disabled")
-        self._scroll_to_end()
-        self._typing = True
-        self._dot_frame = 0
-        self._animate_dots()
-
-    def _animate_dots(self):
-        if not getattr(self, "_typing", False):
-            return
-        for i in range(3):  # a soft wave across the three dots
-            on = (self._dot_frame % 3) == i
-            self.out.tag_config(f"dot{i}", foreground=C["accent_hi"] if on else C["line"])
-        self._dot_frame += 1
-        self.after(280, self._animate_dots)
-
+        self._hide_typing()
+        tc = ui.TypingCard(self.out, self.out, bg=C["bg"], fill=C["ai"], border=C["ai_border"], dot=C["line"],
+                           dot_hi=C["accent_hi"], avatar_colors=GRAD_AI)
+        self._embed(tc, pady=4)
+        self._typing_card = tc
     def _hide_typing(self):
-        if getattr(self, "_typing", False):
-            r = self.out.tag_ranges("typing")
-            if r:
-                self.out.config(state="normal")
-                self.out.delete(r[0], r[-1])
-                self.out.insert(r[0], "\n", "ai")
-                self.out.config(state="disabled")
-            self._typing = False
-
+        tc, self._typing_card = self._typing_card, None
+        if tc is None:
+            return
+        try:
+            o = self.out
+            o.config(state="normal")
+            idx = o.index(tc)
+            o.delete(idx, f"{idx}+2c")
+            o.config(state="disabled")
+        except tk.TclError:
+            pass
+        tc.destroy()
     def _show_mode(self):
         mode = ("Claude (paid, live web search)" if self.cfg["provider"] == "claude"
                 else "Gemini (free, news from Google News + Yahoo)")
@@ -578,32 +565,39 @@ class Panel(tk.Tk):
         settings.open_window(self, self.cfg, saved)
 
     def new_chat(self):
-        if self.busy:
+        if self.busy or getattr(self, "_say_busy", False):
             return
         if self.convo:
             self.convo.clear()
+        self.onb = None
+        self._card = None
         self.out.config(state="normal")
         self.out.delete("1.0", "end")
         self.out.config(state="disabled")
+        for _, w in self._embeds:
+            w.destroy()
+        self._embeds = []
         self._greet()
-
     def _start(self, job):
         if self.busy:
             return
         self.busy = True
+        self._card, self._in_trailer, self._pend = None, False, ""
         self.analyse_btn.config(state="disabled")
+        self.brief_btn.config(state="disabled")
         self.send_btn.config_state(False)
         self.scan_btn.config(state="disabled")
 
         def work():
+            trailer = None
             try:
                 job()
+                trailer = getattr(self.convo, "last_trailer", None)
             except Exception as e:  # show data/API errors in the chat
-                self.q.put(("sys", f"\n[Error: {e}]\n"))
-            self.q.put(("done", None))
+                self.q.put(("sys", f"\n[Error: {friendly_error(e)}]\n"))
+            self.q.put(("done", trailer))
 
         threading.Thread(target=work, daemon=True).start()
-
     def _on_enter(self, event):
         if event.state & 0x0001:  # Shift held: newline
             return None
@@ -612,9 +606,11 @@ class Panel(tk.Tk):
 
     def send_chat(self):
         text = self.entry.get("1.0", "end").strip()
-        if not text or self.busy:
+        if not text or self.busy or getattr(self, "_say_busy", False):
             return
         self.entry.delete("1.0", "end")
+        if self.onb is not None:  # answering a get-to-know-you question
+            return self._onb_answer(text)
         self._hide_suggestions()
         self._user_bubble(text)
         inst, tf = self._current(), self.timeframe.get()
@@ -650,6 +646,7 @@ class Panel(tk.Tk):
         tf = self.timeframe.get()
         self._hide_suggestions()
         self._user_bubble(f"Analyse {inst.describe()} on {tf}")
+        self._show_typing()
 
         def job():
             self.q.put(("sys", "Running strategies…\n"))
@@ -702,6 +699,7 @@ class Panel(tk.Tk):
     def _analyse_image(self, img: bytes):
         self._hide_suggestions()
         self._user_bubble("Scan my chart and analyse it")
+        self._show_typing()
         tf_now = self.timeframe.get()
         app_name = self.app_name.get()
         if app_name == apps.AUTO:  # work out the site from the window title
@@ -771,22 +769,386 @@ class Panel(tk.Tk):
 
         self._start(job)
 
+    # ---------- 2.0 look: header, text styles, embedded cards ----------
+    def _draw_header(self):
+        h = self.head
+        h.delete("all")
+        w = max(h.winfo_width(), 200)
+        ui.gradient_round_rect(h, 0, 0, w, 60, 0, GRAD_HEAD, step=3)
+        h.create_line(0, 59, w, 59, fill=C["line"])
+        x = 14
+        if self._logo:
+            h.create_image(x + 13, 30, image=self._logo)
+            x += 36
+        h.create_text(x, 21, text="Trading Assistant", anchor="w", fill="#ffffff", font=(FONT, 12, "bold"))
+        self._dot = h.create_oval(x, 37, x + 7, 44, fill=C["green"], outline="")
+        name = profile.first_name(self.prof)
+        h.create_text(x + 12, 41, text=(f"{name}'s AI trading partner" if name else "Your AI trading partner")
+                      + "  ·  online", anchor="w", fill="#aab6d6", font=(FONT, 8))
+        rx = w - 12
+        for text, cmd in (("✕", self.destroy), ("—", self.hide), ("⚙", self.open_settings)):
+            t = h.create_text(rx, 30, text=text, anchor="e", fill="#aab6d6", font=(FONT, 12))
+            h.tag_bind(t, "<Button-1>", lambda e, c=cmd: c())
+            h.tag_bind(t, "<Enter>", lambda e, t=t: (h.itemconfig(t, fill="#ffffff"), h.config(cursor="hand2")))
+            h.tag_bind(t, "<Leave>", lambda e, t=t: (h.itemconfig(t, fill="#aab6d6"), h.config(cursor="")))
+            rx -= 30
+        # the trader's avatar: opens their profile
+        cx, cy, r = rx - 10, 30, 15
+        for i in range(8):
+            pad = i * 1.6
+            col = ui.mix(GRAD_ME[0], GRAD_ME[1], i / 8)
+            h.create_oval(cx - r + pad, cy - r + pad, cx + r - pad, cy + r - pad, fill=col, outline=col, tags="me")
+        h.create_text(cx, cy, text=profile.initials(self.prof) or "👤", fill="#ffffff", font=(FONT, 9, "bold"),
+                      tags="me")
+        h.tag_bind("me", "<Button-1>", lambda e: self.open_profile())
+        h.tag_bind("me", "<Enter>", lambda e: h.config(cursor="hand2"))
+        h.tag_bind("me", "<Leave>", lambda e: h.config(cursor=""))
+
+    def _paint_placeholder(self):
+        if self.symbol.get().strip():
+            self._ph.place_forget()
+        else:
+            self._ph.place(x=2, y=8)
+
+    def _pulse(self):
+        try:
+            self._pulse_on = not self._pulse_on
+            self.head.itemconfig(self._dot, fill=C["green"] if self._pulse_on else "#166534")
+        except (tk.TclError, AttributeError):
+            pass
+        self.after(900, self._pulse)
+
+    @staticmethod
+    def _style_text(o):
+        o.tag_config("ai", foreground=C["text"])
+        o.tag_config("sys", foreground=C["muted"], font=(FONT, 9), lmargin1=40, lmargin2=40)
+        o.tag_config("tip", foreground=C["amber"], font=(FONT, 9), lmargin1=4, lmargin2=4)
+        o.tag_config("note", foreground="#c4b5fd", font=(FONT, 9, "italic"), lmargin1=40, lmargin2=40)
+        o.tag_config("right", justify="right", spacing1=8, spacing3=4, rmargin=2)
+        o.tag_config("sig_up", foreground=C["green"], font=(FONT, 9), lmargin1=40, lmargin2=52)
+        o.tag_config("sig_dn", foreground=C["red"], font=(FONT, 9), lmargin1=40, lmargin2=52)
+        o.tag_config("sig_flat", foreground=C["muted"], font=(FONT, 9), lmargin1=40, lmargin2=52)
+        o.tag_config("h", foreground=C["accent_hi"], font=(FONT, 9, "bold"), spacing1=8)
+        o.tag_config("long", foreground="#0b1a10", background=C["green"], font=(FONT, 11, "bold"))
+        o.tag_config("short", foreground="#ffffff", background=C["red"], font=(FONT, 11, "bold"))
+        o.tag_config("wait", foreground="#1a1203", background=C["amber"], font=(FONT, 11, "bold"))
+        o.tag_config("avoid", foreground="#ffffff", background="#6b7280", font=(FONT, 11, "bold"))
+        o.tag_config("stop", foreground=C["red"], font=(FONT, 10, "bold"))
+        o.tag_config("target", foreground=C["green"], font=(FONT, 10, "bold"))
+        o.tag_config("entry", foreground=C["accent_hi"], font=(FONT, 10, "bold"))
+
+    def _chat_width(self):
+        w = self.out.winfo_width()
+        return w if w > 100 else WIDTH - 40
+
+    def _on_chat_resize(self):
+        if getattr(self, "_resize_job", None):
+            self.after_cancel(self._resize_job)
+        self._resize_job = self.after(120, self._relayout)
+
+    def _relayout(self):
+        self._resize_job = None
+        w = self._chat_width()
+        alive = []
+        for kind, wd in self._embeds:
+            if not wd.winfo_exists():
+                continue
+            alive.append((kind, wd))
+            if kind == "hero":
+                wd.set_width(w - 30)
+            elif kind == "card" and abs(wd.width - (w - 74)) > 4:
+                wd.set_width(w - 74)
+        self._embeds = alive
+
+    def _embed(self, widget, right=False, pady=5):
+        o = self.out
+        o.config(state="normal")
+        if o.index("end-1c") != "1.0" and o.get("end-2c") != "\n":
+            o.insert("end", "\n")
+        o.window_create("end", window=widget, pady=pady)
+        o.insert("end", "\n", "right" if right else "ai")
+        if right:
+            o.tag_add("right", "end-2l linestart", "end-1c")
+        o.config(state="disabled")
+        self._scroll_to_end()
+
+    def _new_card(self):
+        card = ui.AICard(self.out, self.out, self._chat_width() - 74, bg=C["bg"], fill=C["ai"],
+                         border=C["ai_border"], avatar_colors=GRAD_AI, style=self._style_text,
+                         font=(FONT, 10))
+        self._embed(card)
+        self._embeds.append(("card", card))
+        return card
+
+    def _ai_say(self, text, then=None, speed=5):
+        """A message from the assistant typed out quickly (used for the get-to-know-you chat)."""
+        card = self._new_card()
+        self._say_busy = True
+
+        def step(i=0):
+            if not card.winfo_exists():
+                return
+            card.insert(text[i:i + speed])
+            if i + speed < len(text):
+                self.after(12, step, i + speed)
+            else:
+                self._say_busy = False
+                card.refresh()
+                self._scroll_to_end()
+                if then:
+                    then()
+        step()
+
+    def _feed(self, chunk):
+        """Stream AI text into its card, hiding the trailer (follow-up questions / notes)."""
+        if self._in_trailer:
+            return
+        s, self._pend = self._pend + chunk, ""
+        i = s.find("»»")
+        if i >= 0:
+            s, self._in_trailer = s[:i], True
+        elif s.endswith("»"):
+            s, self._pend = s[:-1], "»"
+        s = clean_markdown(s)
+        if not s:
+            return
+        if self._card is None:
+            if not s.strip():
+                return
+            self._hide_typing()
+            self._card = self._new_card()
+            s = s.lstrip("\n")
+        self._card.insert(s)
+        self._scroll_to_end()
+
+    def _finish_reply(self):
+        card, self._card = self._card, None
+        self._in_trailer, self._pend = False, ""
+        if not card or not card.winfo_exists():
+            return
+        t = card.t
+        text = t.get("1.0", "end-1c")
+        extra = len(text) - len(text.rstrip())
+        if extra:
+            t.delete(f"end-1c-{extra}c", "end-1c")
+        self._highlight(t)
+        card.refresh()
+        self._scroll_to_end()
+
+    def _handle_trailer(self, trailer):
+        trailer = trailer or {}
+        for note in trailer.get("notes") or []:
+            if profile.add_note(self.prof, note):
+                profile.save(self.prof)
+                self._say("note", f"📝 Noted for next time: {note}\n")
+        if trailer.get("notes") and self.convo:
+            self.convo.set_profile(self.prof)
+        qs = trailer.get("questions") or []
+        if self.onb is None:
+            self._show_chips(qs, follow=True) if qs else self._show_suggestions()
+
+    # ---------- profile & getting to know the trader ----------
+    def open_profile(self):
+        def saved(p):
+            self.prof = p
+            if self.convo:
+                self.convo.set_profile(p)
+            self._draw_header()
+            self._say("note", "✓ Profile saved. I'll tailor everything to it.\n")
+            if self.onb is None:
+                self._show_suggestions()
+        profile_ui.open_window(self, self.prof, saved, redo=self.start_onboarding, colors=C, font=FONT)
+
+    ONB_STEPS = [
+        ("name", "text", "First things first: what should I call you?", [], True),
+        ("markets", "multi", "Nice to meet you{name}! Which markets do you trade? Pick as many as you like, "
+                             "then tap Done.", profile.MARKETS, False),
+        ("sectors", "multi", "Which industries or sectors interest you most?", profile.SECTORS, True),
+        ("style", "single", "How do you usually trade?", profile.STYLES, False),
+        ("experience", "single", "How long have you been trading?", profile.EXPERIENCE, False),
+        ("risk", "single", "How do you feel about risk?", profile.RISK, False),
+        ("goal_short", "text", "What's your main goal for the next few months? Tap one or type your own.",
+         profile.SHORT_GOALS, True),
+        ("goal_long", "text", "And the big picture: where do you want trading to take you long term?",
+         profile.LONG_GOALS, True),
+        ("watchlist", "text", "Last one: any instruments you watch closely? Type them like XAUUSD, NAS100, "
+                              "TSLA, BTC, or skip.", [], True),
+    ]
+
+    def _onboard_intro(self):
+        self._hide_suggestions()
+
+        def chips():
+            self._show_chips(["Let's do it 🚀", "Maybe later"], handler=self._intro_choice)
+        self._ai_say("Before we dive in, I'd love to get to know you, so I can tailor everything to how "
+                     "you trade: your markets, your style, your goals. It takes about 30 seconds.", chips)
+
+    def _intro_choice(self, choice):
+        if choice.startswith("Let"):
+            self.start_onboarding()
+        else:
+            import datetime
+            self.prof["skipped"] = datetime.date.today().isoformat()
+            profile.save(self.prof)
+            self._hide_suggestions()
+            self._ai_say("No problem! Tap your avatar at the top right whenever you want to set it up.",
+                         self._show_suggestions)
+
+    def start_onboarding(self):
+        if self.busy:
+            return
+        self.onb = {"i": -1, "data": dict(self.prof)}
+        self._hide_suggestions()
+        self._onb_next()
+
+    def _onb_step(self):
+        return self.ONB_STEPS[self.onb["i"]]
+
+    def _onb_next(self):
+        o = self.onb
+        while True:
+            o["i"] += 1
+            if o["i"] >= len(self.ONB_STEPS):
+                return self._onb_finish()
+            key = self._onb_step()[0]
+            if key == "sectors" and "Stocks" not in (o["data"].get("markets") or []):
+                continue
+            break
+        key, kind, question, options, can_skip = self._onb_step()
+        name = profile.first_name(o["data"])
+        question = question.replace("{name}", f", {name}" if name else "")
+        self._ai_say(question, lambda: self._onb_chips())
+
+    def _onb_chips(self):
+        key, kind, question, options, can_skip = self._onb_step()
+        self.onb["sel"] = [x for x in (self.onb["data"].get(key) or []) if x in options] if kind == "multi" else []
+        if kind == "multi":
+            self._show_option_grid(options, multi=True, skip=can_skip)
+        elif kind == "single":
+            self._show_option_grid(options, multi=False, skip=False)
+        else:
+            self._show_option_grid(options, multi=False, skip=can_skip)
+        self.entry.focus_set()
+
+    def _onb_answer(self, value):
+        if self.onb is None:
+            return
+        key, kind, *_ = self._onb_step()
+        data = self.onb["data"]
+        if value is None:  # skipped
+            shown = "Skip"
+        elif kind == "multi":
+            vals = value if isinstance(value, list) else [v.strip() for v in str(value).split(",") if v.strip()]
+            data[key] = vals
+            shown = ", ".join(vals)
+        elif key == "watchlist":
+            data[key] = profile.parse_watchlist(value)
+            shown = ", ".join(data[key]) or value
+        elif key == "name":
+            data[key] = str(value).strip().title()[:40]
+            shown = data[key]
+        else:
+            data[key] = str(value).strip()[:200]
+            shown = data[key]
+        self._hide_suggestions()
+        self._user_bubble(shown or "Skip")
+        self.after(250, self._onb_next)
+
+    def _onb_finish(self):
+        data = self.onb["data"]
+        self.onb = None
+        data["done"] = True
+        self.prof.update(data)
+        profile.save(self.prof)
+        if self.convo:
+            self.convo.set_profile(self.prof)
+        self._draw_header()
+        if not settings.is_ready(self.cfg):
+            self._ai_say(f"All set{', ' + profile.first_name(self.prof) if profile.first_name(self.prof) else ''}! "
+                         "I'll tailor my answers, scans and daily briefings to you. Add your free AI key in "
+                         "Settings (⚙) and we're ready to go.", self._show_suggestions)
+            return
+        self._show_typing()
+        self._start(lambda: self._conversation().welcome(lambda t: self.q.put(("ai", t))))
+
+    def _show_option_grid(self, options, multi=False, skip=False):
+        for w in self.chips.winfo_children():
+            w.destroy()
+        grid = tk.Frame(self.chips, bg=C["bg"])
+        grid.pack(fill="x")
+        pills = {}
+        for i, opt in enumerate(options):
+            pill = ui.Pill(grid, opt, lambda o=opt: self._option_clicked(o, multi, pills), bg=C["bg"],
+                           fill=C["chip"], hover=C["field"], border=C["line"], hover_border=C["accent"],
+                           fg=C["text"], font=(FONT, 9))
+            pill.grid(row=i // 2, column=i % 2, sticky="ew", padx=(0 if i % 2 == 0 else 3, 3 if i % 2 == 0 else 0), pady=2)
+            if multi and opt in self.onb.get("sel", []):
+                pill.set_selected(True, C["accent_bg"], C["accent_hi"])
+            pills[opt] = pill
+        grid.columnconfigure(0, weight=1, uniform="c")
+        grid.columnconfigure(1, weight=1, uniform="c")
+        row = tk.Frame(self.chips, bg=C["bg"])
+        row.pack(fill="x", pady=(4, 0))
+        if multi:
+            ui.Pill(row, "Done  ✓", lambda: self._onb_answer(list(self.onb["sel"])) if self.onb["sel"]
+                    else self._onb_answer(None) if self._onb_step()[4] else None,
+                    bg=C["bg"], fill=C["accent"], hover=C["accent_hi"], border=C["accent"],
+                    hover_border=C["accent_hi"], fg="#ffffff", font=(FONT, 9, "bold")).pack(
+                side="left", fill="x", expand=True, padx=(0, 3))
+        if skip:
+            ui.Pill(row, "Skip", lambda: self._onb_answer(None), bg=C["bg"], fill=C["chip"], hover=C["field"],
+                    border=C["line"], hover_border=C["accent"], fg=C["muted"], font=(FONT, 9)).pack(
+                side="left", fill="x", expand=True)
+        if not self.chips.winfo_ismapped():
+            self.chips.pack(side="bottom", fill="x", padx=12, pady=(8, 0), after=self._input_box)
+
+    def _option_clicked(self, opt, multi, pills):
+        if self.onb is None:
+            return
+        if not multi:
+            return self._onb_answer(opt)
+        sel = self.onb["sel"]
+        if opt in sel:
+            sel.remove(opt)
+            pills[opt].set_selected(False)
+        else:
+            sel.append(opt)
+            pills[opt].set_selected(True, C["accent_bg"], C["accent_hi"])
+
+    # ---------- daily briefing ----------
+    def run_briefing(self):
+        if self.busy or self.onb is not None:
+            return
+        if not settings.is_ready(self.cfg):
+            self.open_settings()
+            return
+        self._hide_suggestions()
+        self._user_bubble("☀  Give me my daily briefing")
+        self._show_typing()
+        profile.mark_briefed(self.prof)
+
+        def job():
+            self.q.put(("sys", "Checking the markets, your watchlist and the news…\n"))
+            self._conversation().briefing(lambda t: self.q.put(("ai", t)))
+        self._start(job)
+
     def _drain(self):
         try:
             while True:
                 kind, val = self.q.get_nowait()
                 if kind == "ai":
-                    self._hide_typing()
-                    self._say("ai", clean_markdown(val))
-                elif kind in ("sys", "sig_up", "sig_dn", "sig_flat"):
+                    self._feed(val)
+                elif kind in ("sys", "sig_up", "sig_dn", "sig_flat", "note"):
                     self._say(kind, val)
                 elif kind == "done":
                     self._hide_typing()
-                    self._highlight()
+                    self._finish_reply()
                     self.busy = False
                     self.analyse_btn.config(state="normal")
+                    self.brief_btn.config(state="normal")
                     self.send_btn.config_state(True)
                     self.scan_btn.config(state="normal")
+                    self._handle_trailer(val)
                 elif kind == "update":
                     self._show_update(val)
                 elif kind == "updated":
@@ -813,6 +1175,17 @@ class Panel(tk.Tk):
         except queue.Empty:
             pass
         self.after(50, self._drain)
+
+
+def friendly_error(e) -> str:
+    t = str(e)
+    if "503" in t or "UNAVAILABLE" in t or "overloaded" in t.lower():
+        return "the AI is very busy right now. Give it a few seconds and try again"
+    if "429" in t or "RESOURCE_EXHAUSTED" in t:
+        return "you've hit the free AI limit for the moment. Wait a minute and try again"
+    if "API key" in t or "401" in t or "403" in t:
+        return "the AI key was rejected. Check it in Settings (⚙)"
+    return t[:300]
 
 
 def clean_markdown(text: str) -> str:

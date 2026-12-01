@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 from typing import Callable
 
 from . import news, market
+from . import profile as profile_mod
 
 CLAUDE_MODEL = "claude-opus-5-5"
 GEMINI_MODEL = "gemini-3.8-flash"  # free-tier Flash model; change in settings if Google renames it
@@ -95,10 +96,44 @@ natural AI assistant, the way a knowledgeable friend who trades would text back:
 - Remember the whole conversation and build on it; follow-ups like "and gold?" or "why?" refer
   to what was just discussed.
 - Plain text only: no markdown symbols like ** or #. Use simple "- " bullets when a list helps.
+- Be engaging and warm, like a sharp trading buddy who's genuinely in their corner: upbeat,
+  confident, a touch of personality. Use their name now and then (not every message). At most
+  one emoji per reply, and only when it fits.
 - When it helps, end with one short, natural follow-up question or offer.
 Each chat message starts with a [Panel: ...] note giving the instrument on screen; use it only
 when relevant, and never mention the note itself. If headlines are included, use them for news
-questions and name the sources. Say plainly when you don't know or the headlines don't cover it."""
+questions and name the sources. Say plainly when you don't know or the headlines don't cover it.
+
+DAILY BRIEFING: For a "DAILY BRIEFING REQUEST", write a personal briefing for this trader, in
+plain text with these short sections, each heading on its own line: a one-line hello with their
+name, MARKET MOOD (1-2 lines), YOUR MARKETS (the moves and news that matter for the markets,
+sectors and watchlist in their profile, 4-7 "- " bullets with numbers from the snapshot),
+ON THE RADAR (events and risks today and this week), and ONE IDEA TO WATCH (a setup or theme that
+fits their style and risk, framed as something to watch, not a trade). Keep it tight and skimmable.
+
+TRAILER (every reply: chat, analysis or briefing): after your answer, add a line containing only
+"»»", then 2 or 3 lines "Q: <question>", each a short follow-up the trader might tap next (under
+60 characters, written as the trader asking you, specific to what you just said). If in this
+message the trader told you something lasting about themselves (goals, account size, markets,
+style, rules, experience, what they hold), also add one line "NOTE: <short fact>" so it is
+remembered. Never mention the trailer; it is hidden from the trader."""
+
+PROFILE_BLOCK = """
+
+ABOUT THIS TRADER (their saved profile; tailor everything to it):
+{profile}
+- Tailor timeframes and stop distances to their style, and position sizing advice to their
+  risk appetite and experience (careful or new traders: smaller size, stress protecting capital).
+- Relate news and moves to their markets, sectors and watchlist first, then the wider market.
+- Keep their goals in mind and, when it fits naturally, connect advice to them.
+- Every so often (not every message, and never during a full analysis) ask ONE short question to
+  learn something useful that is missing from the profile, e.g. account size, how many trades a
+  week, what they struggle with, which platform they use."""
+
+NO_PROFILE_BLOCK = """
+
+ABOUT THIS TRADER: no profile yet. Early in the chat, naturally ask what markets they trade and
+what their goals are (one question at a time) so you can tailor your help."""
 
 NEWS_STEP_SEARCH = ("Search the web for news from the last 48 hours and scheduled events in the next "
                     "7 days that could move this instrument: central banks, economic data, earnings "
@@ -261,12 +296,52 @@ def make_provider(cfg: dict):
 class Conversation:
     """One running chat. Analyses and questions share the same history."""
 
-    def __init__(self, provider):
+    def __init__(self, provider, trader: dict | None = None):
         self.provider = provider
         step = NEWS_STEP_SEARCH if provider.has_web_search else NEWS_STEP_HEADLINES
-        self.system = SYSTEM.replace("{news_step}", step)
+        self.base_system = SYSTEM.replace("{news_step}", step)
+        self.set_profile(trader)
         self.messages: list[dict] = []
+        self.last_trailer: dict = {}
         self._news_for = None  # instrument whose headlines are already in the chat
+
+    def set_profile(self, trader: dict | None):
+        text = profile_mod.as_prompt(trader) if trader else ""
+        self.trader = trader or {}
+        self.system = self.base_system + (PROFILE_BLOCK.replace("{profile}", text) if text
+                                          else NO_PROFILE_BLOCK)
+
+    def briefing(self, on_text: Callable[[str], None]) -> str:
+        """A personal daily briefing: market snapshot + watchlist + headlines for their markets."""
+        from concurrent.futures import ThreadPoolExecutor
+        now = datetime.now(timezone.utc).strftime("%A %Y-%m-%d %H:%M UTC")
+        t = self.trader
+        pool = ThreadPoolExecutor(3)
+        snap_f = pool.submit(market.snapshot)
+        watch_f = pool.submit(market.watchlist_quotes, t.get("watchlist") or [])
+        topics = (t.get("markets") or []) + (t.get("sectors") or [])
+        news_f = pool.submit(market.topic_headlines, topics) if not self.provider.has_web_search else None
+        parts = []
+        for f, label in ((snap_f, ""), (watch_f, "WATCHLIST"), (news_f, "HEADLINES FOR THEIR MARKETS")):
+            if f is None:
+                continue
+            try:
+                text = f.result(timeout=25)
+            except Exception:
+                text = ""
+            if text:
+                parts.append((label + ":\n" if label else "") + text)
+        pool.shutdown(wait=False)
+        prompt = (f"DAILY BRIEFING REQUEST\nTime: {now}\n\n" + "\n\n".join(parts or ["(live data unavailable)"]))
+        return self._send(prompt, on_text, fast=True)
+
+    def welcome(self, on_text: Callable[[str], None]) -> str:
+        """After onboarding: a short personal welcome showing how the assistant will help."""
+        return self._send("PROFILE JUST SAVED. In 3-5 short lines: welcome me by name, reflect back what "
+                          "you learned (markets, style, goals) in a way that shows you get it, and say "
+                          "concretely how you'll help me hit my goals (e.g. daily briefings on my "
+                          "markets, chart scans, risk sizing for my style). End with one inviting "
+                          "question.", on_text, fast=True)
 
     def _headlines(self, inst, force=False) -> str:
         if self.provider.has_web_search or inst is None:
@@ -349,6 +424,8 @@ class Conversation:
             c = m["content"]
             if i < last and c.startswith("FULL ANALYSIS REQUEST") and len(c) > 400:
                 m = {**m, "content": c[:300] + "\n(strategy data omitted: see the analysis that followed)"}
+            elif i < last and c.startswith("DAILY BRIEFING REQUEST") and len(c) > 400:
+                m = {**m, "content": "DAILY BRIEFING REQUEST (data omitted: see the briefing that followed)"}
             elif i < keep_snap and "MARKET SNAPSHOT" in c:
                 m = {**m, "content": c.split("MARKET SNAPSHOT")[0] + "(market snapshot omitted)"}
             out.append(m)
@@ -357,6 +434,7 @@ class Conversation:
     def _send(self, user_text: str, on_text: Callable[[str], None], image: bytes | None = None,
               fast: bool = False) -> str:
         self.messages.append({"role": "user", "content": user_text, **({"image": image} if image else {})})
+        self.last_trailer = {}
         try:
             reply = self.provider.stream(self.system, self._compact(), on_text, fast=fast)
         except Exception:
@@ -364,6 +442,23 @@ class Conversation:
             self._news_for = None
             raise
         self.messages[-1].pop("image", None)  # only the newest screenshot is ever sent
-        self.messages.append({"role": "assistant", "content": reply.strip() or "(no answer)"})
+        body, trailer = split_trailer(reply)
+        self.last_trailer = trailer
+        self.messages.append({"role": "assistant", "content": body.strip() or "(no answer)"})
         self._trim()
         return reply
+
+
+def split_trailer(reply: str) -> tuple[str, dict]:
+    """Split the hidden trailer off a reply: (answer, {"questions": [...], "notes": [...]})."""
+    body, _, tail = reply.partition("»»")
+    qs, notes = [], []
+    for line in tail.splitlines():
+        line = line.strip().lstrip("-• ").strip()
+        if line[:2].upper() == "Q:":
+            q = line[2:].strip().strip('"')
+            if q:
+                qs.append(q[:90])
+        elif line[:5].upper() == "NOTE:":
+            notes.append(line[5:].strip())
+    return body.rstrip(), {"questions": qs[:3], "notes": notes[:2]}

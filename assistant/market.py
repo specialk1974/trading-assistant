@@ -131,3 +131,63 @@ def snapshot() -> str:
     if res.get("news"):
         parts.append("Headlines:\n" + news.as_text(res["news"]))
     return "\n\n".join(parts) if len(parts) > 1 else "(market data couldn't be fetched right now)"
+
+
+TOPIC_QUERIES = {
+    "Stocks": "stock market movers", "Forex": "forex dollar euro yen currency", "Commodities":
+    "gold OR oil OR copper prices", "Indices": "S&P 500 OR Nasdaq OR Dow futures", "Futures":
+    "futures market", "Options": "options market volatility VIX earnings", "Crypto":
+    "bitcoin OR ethereum OR crypto market", "Memecoins": "memecoin OR solana memecoin OR pump.fun",
+    "Tech & AI": "AI stocks OR Nvidia OR Microsoft", "Semiconductors": "chip stocks semiconductors",
+    "Energy & oil": "energy stocks oil", "Banks & finance": "bank stocks", "Healthcare & biotech":
+    "biotech OR pharma stocks", "EVs & autos": "Tesla OR EV stocks", "Defence": "defense stocks",
+    "Consumer & retail": "retail stocks consumer", "Mining & materials": "mining stocks",
+    "Real estate": "real estate stocks REIT",
+}
+
+
+def topic_headlines(topics: list[str]) -> str:
+    """Recent headlines for the trader's own markets and sectors."""
+    qs = [TOPIC_QUERIES[t] for t in topics if t in TOPIC_QUERIES][:8]
+    if not qs:
+        return ""
+    pool = ThreadPoolExecutor(len(qs))
+    futs = [pool.submit(news.google_news, q, 1, 4) for q in qs]
+    items, seen = [], set()
+    for f in futs:
+        try:
+            for i in f.result(timeout=8):
+                if i["title"] not in seen:
+                    seen.add(i["title"])
+                    items.append(i)
+        except Exception:
+            pass
+    pool.shutdown(wait=False)
+    return news.as_text(items[:30]) if items else ""
+
+
+def watchlist_quotes(symbols: list[str]) -> str:
+    """Last price and day change for the trader's watchlist."""
+    if not symbols:
+        return ""
+    from . import instrument
+    import yfinance as yf
+    tickers = {}
+    for s in symbols[:15]:
+        inst = instrument.detect(s)
+        if inst and inst.yahoo:
+            tickers[inst.yahoo] = s
+    if not tickers:
+        return ""
+    df = yf.download(list(tickers), period="5d", interval="1d", progress=False, auto_adjust=True,
+                     threads=True, timeout=10)["Close"]
+    rows = []
+    for t, s in tickers.items():
+        try:
+            col = df[t] if hasattr(df, "columns") and t in df.columns else df
+            c = col.dropna()
+            if len(c) >= 2:
+                rows.append(f"- {s}: {float(c.iloc[-1]):.5g} ({float((c.iloc[-1] / c.iloc[-2] - 1) * 100):+.2f}% on the day)")
+        except Exception:
+            pass
+    return "\n".join(rows)

@@ -15,7 +15,10 @@ from . import news, market
 from . import profile as profile_mod
 
 CLAUDE_MODEL = "claude-opus-5-5"
-GEMINI_MODEL = "gemini-3.8-flash"  # free-tier Flash model; change in settings if Google renames it
+GEMINI_MODEL = "gemini-3.6-flash"  # Google's stable Flash model (newest "New" models get overloaded more)
+# tried in this order when the main model is busy; then anything else the key can use
+GEMINI_FALLBACKS = ["gemini-3.6-flash", "gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]
+OLD_DEFAULT_MODELS = {"gemini-3.8-flash"}  # earlier app defaults: moved to the new default
 
 SYSTEM = """You are a trading analyst in a side panel next to a trader's charts. You never place
 trades; you give an opinion the trader can act on or ignore.
@@ -201,25 +204,35 @@ class GeminiProvider:
         from google import genai
         from google.genai import types
         self.client = genai.Client(api_key=api_key, http_options=types.HttpOptions(timeout=45_000))
-        self.model = model or GEMINI_MODEL
-        self._thinking_ok = True  # switched off if a model rejects the thinking setting
+        self.model = GEMINI_MODEL if (not model or model in OLD_DEFAULT_MODELS) else model
+        self._no_thinking: set[str] = set()  # models that reject the thinking setting
+        self._fallback, self._fallback_until = None, 0.0
 
     def _backups(self) -> list[str]:
-        """Other free text+vision models to fall back to, newest first (cached)."""
+        """Models to fall back to: the known-good list first, then other Flash models the key can use."""
         if getattr(self, "_backup_list", None) is None:
             try:
                 names = [m.name.split("/")[-1] for m in self.client.models.list()]
             except Exception:
                 names = []
-            bad = ("tts", "live", "image", "audio", "embedding", "transcribe", "translate", "preview-tts")
-            ok = [n for n in names if n.startswith("gemini") and "flash" in n and not any(b in n for b in bad)]
-            full = sorted([n for n in ok if "lite" not in n], reverse=True)
-            lite = sorted([n for n in ok if "lite" in n], reverse=True)
-            self._backup_list = [n for n in full + lite if n != self.model][:4]
+            bad = ("tts", "live", "image", "audio", "embedding", "transcribe", "translate", "preview",
+                   "gemini-2.", "gemini-1.")
+            extra = sorted([n for n in names if n.startswith("gemini") and "flash" in n
+                            and not any(b in n for b in bad)], reverse=True)
+            known = [m for m in GEMINI_FALLBACKS if not names or m in names]
+            seen, out = set(), []
+            for n in known + extra:
+                if n not in seen and n != self.model:
+                    seen.add(n)
+                    out.append(n)
+            self._backup_list = out[:4]
         return self._backup_list
 
     def stream(self, system: str, messages: list[dict], on_text: Callable[[str], None],
                search: bool = True, fast: bool = False) -> str:
+        """Stream a reply. If Google says a model is busy it quietly retries with a short backoff,
+        then moves to the next model; a backup that works is used for 10 minutes before trying the
+        main model again. Nothing about this is shown in the chat."""
         import time
         from google.genai import types
         contents = []
@@ -229,50 +242,56 @@ class GeminiProvider:
             if i == last and m.get("image"):
                 parts.insert(0, types.Part.from_bytes(data=m["image"], mime_type="image/jpeg"))
             contents.append(types.Content(role="user" if m["role"] == "user" else "model", parts=parts))
-        def make_config():
-            if not self._thinking_ok:
+
+        def make_config(model):
+            if model in self._no_thinking:
                 return types.GenerateContentConfig(system_instruction=system)
             # less "thinking" = much faster answers; quick reads need almost none
             return types.GenerateContentConfig(
                 system_instruction=system,
                 thinking_config=types.ThinkingConfig(thinking_level="minimal" if fast else "low"))
 
-        models = [self.model]
-        last_err = None
-        i = 0
+        now = time.time()
+        first = self._fallback if (self._fallback and now < self._fallback_until) else self.model
+        models = [first] + ([self.model] if first != self.model else [])
+        last_err, i, tried_backups = None, 0, False
         while i < len(models):
             model = models[i]
             for attempt in range(3):
                 full: list[str] = []
                 try:
                     for chunk in self.client.models.generate_content_stream(
-                            model=model, contents=contents, config=make_config()):
+                            model=model, contents=contents, config=make_config(model)):
                         if chunk.text:
                             full.append(chunk.text)
                             on_text(chunk.text)
-                    if model != self.model:
-                        self.model = model  # stick with the model that worked
+                    if model != self.model:  # a backup worked: keep using it for a while
+                        self._fallback, self._fallback_until = model, time.time() + 600
+                    elif self._fallback:
+                        self._fallback = None
                     return "".join(full)
                 except Exception as e:
                     if full:  # failed mid-answer: don't repeat what was already shown
                         raise
                     last_err, msg = e, str(e)
-                    if self._thinking_ok and ("400" in msg or "INVALID_ARGUMENT" in msg) and "think" in msg.lower():
-                        self._thinking_ok = False  # this model doesn't take the setting: retry without it
+                    low = msg.lower()
+                    if model not in self._no_thinking and ("400" in msg or "INVALID_ARGUMENT" in msg) \
+                            and "think" in low:
+                        self._no_thinking.add(model)  # this model doesn't take the setting
                         continue
-                    busy = any(k in msg for k in ("503", "500", "UNAVAILABLE", "overloaded", "high demand",
-                                                  "INTERNAL", "timed out", "Timeout"))
-                    if busy and attempt == 0:
-                        time.sleep(2)  # one quick retry, then move on to a backup model
+                    busy = any(k in msg for k in ("503", "500", "502", "504", "UNAVAILABLE", "overloaded",
+                                                  "high demand", "INTERNAL", "DEADLINE")) \
+                        or "timed out" in low or "timeout" in low
+                    if busy and attempt < 2:
+                        time.sleep((1.0, 2.5)[attempt])  # short backoff, then try again
                         continue
                     if busy or "429" in msg or "RESOURCE_EXHAUSTED" in msg or "404" in msg \
-                            or "not found" in msg.lower():
-                        break  # try the next model
+                            or "not found" in low or "403" in msg and "model" in low:
+                        break  # next model
                     raise
-            if i == 0:
-                models += self._backups()
-                if len(models) > 1:
-                    on_text(f"[{model} is busy, switching to a backup model…]\n")
+            if not tried_backups:
+                tried_backups = True
+                models += [m for m in self._backups() if m not in models]
             i += 1
 
         msg = str(last_err)

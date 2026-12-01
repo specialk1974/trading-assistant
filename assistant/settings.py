@@ -6,7 +6,7 @@ import os
 import webbrowser
 from pathlib import Path
 
-from .advisor import GEMINI_MODEL
+from .advisor import GEMINI_MODEL, OLD_DEFAULT_MODELS
 
 DIR = Path(os.environ.get("APPDATA", Path.home())) / "TradingAssistant"
 FILE = DIR / "settings.json"
@@ -22,6 +22,8 @@ def load() -> dict:
         cfg.update(json.loads(FILE.read_text(encoding="utf-8")))
     except (OSError, ValueError):
         pass
+    if cfg.get("gemini_model") in OLD_DEFAULT_MODELS:
+        cfg["gemini_model"] = GEMINI_MODEL  # move off an old default that is often overloaded
     if not cfg["claude_key"]:
         cfg["claude_key"] = os.environ.get("ANTHROPIC_API_KEY", "")
     if not cfg["gemini_key"]:

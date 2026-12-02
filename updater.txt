@@ -1,0 +1,5 @@
+manifest: {'version': '2.0.3', 'url': 'https://raw.githubusercontent.com/specialk1974/trading-assistant/main/releases/app-2.0.3.zip', 'sha256': '7460339b2e54a067e7c2138b54b1363dd495c41dfc09ddb28d25d486298c4ede'}
+installed to: C:\Users\runneradmin\AppData\Local\TradingAssistant\updates\2.0.3
+current.txt: 2.0.3
+run.py would start: C:\Users\runneradmin\AppData\Local\TradingAssistant\updates\2.0.3
+PASS updater end to end

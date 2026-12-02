@@ -1,0 +1,126 @@
+run 1: 30 passed, 0 failed
+PASS | version is 2.0.3 | 2.0.3
+PASS | market snapshot (Yahoo/CoinGecko/Google News) | 3.6s, 5848 chars: MARKET SNAPSHOT (live, free sources; changes vs previous close) |  | Biggest moves across markets: | - AMD: +8.40% (last 463.7) | - MicroStrategy: +7.34% (last 85.39) | -
+PASS | strategies on XAUUSD 1D | price 3630.00, score -1
+PASS | watchlist quotes | - XAUUSD: 3630 (+0.06% on the day) | - NAS100: 27524 (+1.69% on the day) | - TSLA: 424.46 (+2.59% on the day) | - BTC: 59769 (+0.25% on the day)
+PASS | panel opens | 
+PASS | onboarding intro shown | Before we dive in, I'd love to get to know you, so I can tailor everything to ho
+PASS | profile saved | {"done": true, "name": "Sam Smith", "markets": ["Forex", "Stocks", "Memecoins"], "sectors": ["Tech & AI"], "style": "Swing trading (days to weeks)", "experience": "Some experience (1-2 years)", "risk"
+PASS | AI welcome shown | 
+PASS | profile sent to AI | 
+PASS | trailer hidden from chat | 
+PASS | chat reply shown | 
+PASS | snapshot attached to 'what's hot' | 
+PASS | AI note remembered | 
+PASS | follow-up bubbles shown | ['', '↳  Is Bitcoin a buy here?']
+PASS | briefing shown | 
+PASS | briefing got live data | DAILY BRIEFING REQUEST
+Time: Wednesday 2026-12-02 07:21 UTC
+
+MARKET SNAPSHOT (live, free sources; changes vs previous close)
+
+Biggest moves across markets:
+- AMD: +8.40% (last 463.7)
+- MicroStrategy: 
+PASS | scan reads the chart, not the gold position | FULL ANALYSIS REQUEST
+Instrument: NATGAS (Natural gas commodity)
+Timeframe: 1h
+Current time: 2026-12-02 07:21 UTC
+A scre
+PASS | strategies ran on natural gas | 
+PASS | gold marked as other instrument | 
+PASS | title passed only as a hint | 
+PASS | symbol box switched to natural gas | NATGAS
+PASS | analysis with real strategies | 
+PASS | find_window finds a TradingView window | XAUUSD 3,690 ▲ Gold Spot / U.S. Dollar - TradingView
+PASS | grab window screenshot | 46343 bytes
+PASS | instrument detected from window title | XAUUSD
+PASS | top_window | XAUUSD 3,690 ▲ Gold Spot / U.S. Dollar - TradingView
+PASS | live screen capture | 136196 bytes
+PASS | personal greeting after restart of chat | 
+PASS | live screen toggles | 
+PASS | no UI errors | 
+run 2: 30 passed, 0 failed
+PASS | version is 2.0.3 | 2.0.3
+PASS | market snapshot (Yahoo/CoinGecko/Google News) | 1.5s, 6297 chars: MARKET SNAPSHOT (live, free sources; changes vs previous close) |  | Biggest moves across markets: | - AMD: +8.40% (last 463.7) | - MicroStrategy: +7.34% (last 85.39) | -
+PASS | strategies on XAUUSD 1D | price 3630.40, score -1
+PASS | watchlist quotes | - XAUUSD: 3630.4 (+0.07% on the day) | - NAS100: 27524 (+1.69% on the day) | - TSLA: 424.46 (+2.59% on the day) | - BTC: 59757 (+0.23% on the day)
+PASS | panel opens | 
+PASS | onboarding intro shown | Before we dive in, I'd love to get to know you, so I can tailor everything to ho
+PASS | profile saved | {"done": true, "name": "Sam Smith", "markets": ["Forex", "Stocks", "Memecoins"], "sectors": ["Tech & AI"], "style": "Swing trading (days to weeks)", "experience": "Some experience (1-2 years)", "risk"
+PASS | AI welcome shown | 
+PASS | profile sent to AI | 
+PASS | trailer hidden from chat | 
+PASS | chat reply shown | 
+PASS | snapshot attached to 'what's hot' | 
+PASS | AI note remembered | 
+PASS | follow-up bubbles shown | ['', '↳  Is Bitcoin a buy here?']
+PASS | briefing shown | 
+PASS | briefing got live data | DAILY BRIEFING REQUEST
+Time: Wednesday 2026-12-02 07:22 UTC
+
+MARKET SNAPSHOT (live, free sources; changes vs previous close)
+
+Biggest moves across markets:
+- AMD: +8.40% (last 463.7)
+- MicroStrategy: 
+PASS | scan reads the chart, not the gold position | FULL ANALYSIS REQUEST
+Instrument: NATGAS (Natural gas commodity)
+Timeframe: 1h
+Current time: 2026-12-02 07:22 UTC
+A scre
+PASS | strategies ran on natural gas | 
+PASS | gold marked as other instrument | 
+PASS | title passed only as a hint | 
+PASS | symbol box switched to natural gas | NATGAS
+PASS | analysis with real strategies | 
+PASS | find_window finds a TradingView window | XAUUSD 3,690 ▲ Gold Spot / U.S. Dollar - TradingView
+PASS | grab window screenshot | 46351 bytes
+PASS | instrument detected from window title | XAUUSD
+PASS | top_window | XAUUSD 3,690 ▲ Gold Spot / U.S. Dollar - TradingView
+PASS | live screen capture | 136202 bytes
+PASS | personal greeting after restart of chat | 
+PASS | live screen toggles | 
+PASS | no UI errors | 
+run 3: 30 passed, 0 failed
+PASS | version is 2.0.3 | 2.0.3
+PASS | market snapshot (Yahoo/CoinGecko/Google News) | 3.0s, 6327 chars: MARKET SNAPSHOT (live, free sources; changes vs previous close) |  | Biggest moves across markets: | - AMD: +8.40% (last 463.7) | - MicroStrategy: +7.34% (last 85.39) | -
+PASS | strategies on XAUUSD 1D | price 3631.20, score -1
+PASS | watchlist quotes | - XAUUSD: 3631.2 (+0.10% on the day) | - NAS100: 27524 (+1.69% on the day) | - TSLA: 424.46 (+2.59% on the day) | - BTC: 59755 (+0.22% on the day)
+PASS | panel opens | 
+PASS | onboarding intro shown | Before we dive in, I'd love to get to know you, so I can tailor everything to ho
+PASS | profile saved | {"done": true, "name": "Sam Smith", "markets": ["Forex", "Stocks", "Memecoins"], "sectors": ["Tech & AI"], "style": "Swing trading (days to weeks)", "experience": "Some experience (1-2 years)", "risk"
+PASS | AI welcome shown | 
+PASS | profile sent to AI | 
+PASS | trailer hidden from chat | 
+PASS | chat reply shown | 
+PASS | snapshot attached to 'what's hot' | 
+PASS | AI note remembered | 
+PASS | follow-up bubbles shown | ['', '↳  Is Bitcoin a buy here?']
+PASS | briefing shown | 
+PASS | briefing got live data | DAILY BRIEFING REQUEST
+Time: Wednesday 2026-12-02 07:22 UTC
+
+MARKET SNAPSHOT (live, free sources; changes vs previous close)
+
+Biggest moves across markets:
+- AMD: +8.40% (last 463.7)
+- MicroStrategy: 
+PASS | scan reads the chart, not the gold position | FULL ANALYSIS REQUEST
+Instrument: NATGAS (Natural gas commodity)
+Timeframe: 1h
+Current time: 2026-12-02 07:22 UTC
+A scre
+PASS | strategies ran on natural gas | 
+PASS | gold marked as other instrument | 
+PASS | title passed only as a hint | 
+PASS | symbol box switched to natural gas | NATGAS
+PASS | analysis with real strategies | 
+PASS | find_window finds a TradingView window | XAUUSD 3,690 ▲ Gold Spot / U.S. Dollar - TradingView
+PASS | grab window screenshot | 46587 bytes
+PASS | instrument detected from window title | XAUUSD
+PASS | top_window | XAUUSD 3,690 ▲ Gold Spot / U.S. Dollar - TradingView
+PASS | live screen capture | 136202 bytes
+PASS | personal greeting after restart of chat | 
+PASS | live screen toggles | 
+PASS | no UI errors | 

@@ -1,0 +1,13 @@
+old exe: 65452298 bytes
+1.10.0 started after 11s: C:\Users\runneradmin\AppData\Local\TradingAssistant\1.10.0\runtime\pythonw.exe
+New installer: TradingAssistantSetup-2.0.3.exe
+Running after new setup: C:\Users\runneradmin\AppData\Local\TradingAssistant\2.0.3\runtime\pythonw.exe
+PASS | only the new version is running | C:\Users\runneradmin\AppData\Local\TradingAssistant\2.0.3\runtime\pythonw.exe
+PASS | old install folder removed | 2.0.3
+PASS | desktop shortcut points to new version | C:\Users\runneradmin\AppData\Local\TradingAssistant\2.0.3\runtime\pythonw.exe
+PASS | start menu shortcut points to new version | 
+PASS | desktop shortcut opens the new version | after 0s: C:\Users\runneradmin\AppData\Local\TradingAssistant\2.0.3\runtime\pythonw.exe
+PASS | running setup again keeps one copy | 1 process
+PASS | clean install starts the new version | after 9s
+PASS | no error log | 
+PASS | desktop shortcut created | 

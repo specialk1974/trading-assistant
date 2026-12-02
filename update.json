@@ -1,8 +1,8 @@
 {
- "version": "2.0.2",
- "notes": "Fix: no more 'model is busy' messages. Uses Google's stable Gemini model and quietly switches to a backup when needed",
- "url": "https://raw.githubusercontent.com/specialk1974/trading-assistant/main/releases/app-2.0.2.zip",
- "sha256": "16bd82856ed530287152acbddde78e5dd3ac595ae96a308fb1c2a1b6b374b923",
+ "version": "2.0.3",
+ "notes": "Fix: chart scans now read the instrument on the chart itself, not an open position in something else",
+ "url": "https://raw.githubusercontent.com/specialk1974/trading-assistant/main/releases/app-2.0.3.zip",
+ "sha256": "7460339b2e54a067e7c2138b54b1363dd495c41dfc09ddb28d25d486298c4ede",
  "min_runtime": 1,
- "download_page": "https://github.com/specialk1974/trading-assistant/raw/main/downloads/TradingAssistantSetup-2.0.2.exe"
+ "download_page": "https://github.com/specialk1974/trading-assistant/raw/main/downloads/TradingAssistantSetup-2.0.3.exe"
 }

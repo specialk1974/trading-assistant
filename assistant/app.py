@@ -716,28 +716,42 @@ class Panel(tk.Tk):
             nonlocal app, app_name, meme, context
             t0 = time.time()
             convo = self._conversation()
-            inst, tf = title_inst, tf_now
-            if inst:  # window title already says what it is: skip the extra AI call
-                self.q.put(("sys", f"Chart: {inst.describe()}" + (f" on {app_name}" if app else "") + "\n"))
-            else:
-                self.q.put(("sys", "Reading your chart…\n"))
-                seen = convo.identify(img, hint)
-                if not app:  # recognised the platform from the screenshot itself
-                    found = apps.detect_app(str(seen.get("platform") or ""))
-                    if found:
-                        app_name, app = found, apps.get(found)
-                        meme = app["kind"] == "memecoin"
-                        context = f"{app_name}. {app['hint']}"
-                inst = None if meme else (instrument.detect(str(seen.get("symbol") or "")) or self._current())
-                tf = closest_timeframe(seen.get("timeframe")) or tf_now
-                label = inst.describe() if inst else str(seen.get("symbol") or "unknown instrument")
-                self.q.put(("sys", f"I see: {label}, {seen.get('timeframe') or '?'} chart"
-                                   + (f", price {seen['price']}" if seen.get("price") else "")
-                                   + (f", market cap {seen['market_cap']}" if seen.get("market_cap") else "")
-                                   + (f" on {app_name}" if app else (f" on {seen['platform']}" if seen.get("platform") else ""))
-                                   + "\n"))
-                if meme and seen.get("symbol"):
-                    self.q.put(("set_symbol", (str(seen["symbol"]).upper()[:20], tf)))
+            inst, tf = None, tf_now
+            # Always read the MAIN chart from the screenshot: a window title, the symbol box or an
+            # open position in another instrument (e.g. gold) must never override what's charted.
+            self.q.put(("sys", "Reading your chart…\n"))
+            title_hint = (f" The window title is \"{self._last_title[:120]}\" but it can be stale or name "
+                          "another instrument; trust the chart itself.") if self._last_title else ""
+            try:
+                seen = convo.identify(img, hint + title_hint)
+            except Exception:
+                seen = {}
+            if not app:  # recognised the platform from the screenshot itself
+                found = apps.detect_app(str(seen.get("platform") or ""))
+                if found:
+                    app_name, app = found, apps.get(found)
+                    meme = app["kind"] == "memecoin"
+                    context = f"{app_name}. {app['hint']}"
+            sym = str(seen.get("symbol") or "").strip()
+            if not meme:
+                inst = instrument.detect(sym) if sym else None
+                if inst is None and not sym:
+                    inst = title_inst  # couldn't read the chart at all: fall back to the window title
+            tf = closest_timeframe(seen.get("timeframe")) or tf_now
+            label = inst.describe() if inst else (sym or "unknown instrument")
+            others = [str(o) for o in (seen.get("other_instruments") or []) if str(o).strip()][:6]
+            self.q.put(("sys", f"I see: {label}, {seen.get('timeframe') or '?'} chart"
+                               + (f", price {seen['price']}" if seen.get("price") else "")
+                               + (f", market cap {seen['market_cap']}" if seen.get("market_cap") else "")
+                               + (f" on {app_name}" if app else (f" on {seen['platform']}" if seen.get("platform") else ""))
+                               + "\n"))
+            if others:
+                self.q.put(("sys", f"Also on screen (not the chart): {', '.join(others)}\n"))
+            context = (context + f"\nMAIN CHART (the subject of this analysis): {sym or label}."
+                       + (f" Other instruments visible on screen, e.g. open positions or watchlist, are NOT "
+                          f"the subject; mention them only as context: {', '.join(others)}." if others else ""))
+            if meme and sym:
+                self.q.put(("set_symbol", (sym.upper()[:20], tf)))
             if not meme:
                 self.q.put(("set_symbol", (inst.symbol if inst else None, tf)))
             if meme:
@@ -752,8 +766,18 @@ class Panel(tk.Tk):
                 try:
                     rep = rep_f.result(timeout=30)
                     report = rep.to_dict()
-                    self.q.put(("sys", f"Strategy score {rep.score:+d}/6\n"))
-                    self._signals(rep.signals)
+                    try:  # sanity check: the price feed must roughly match the chart on screen
+                        shown = float(str(seen.get("price")).replace(",", ""))
+                        ratio = shown / rep.last_price if rep.last_price else 1
+                        if shown > 0 and not (0.33 < ratio < 3):
+                            report = None
+                            self.q.put(("sys", "(Price data didn't match your chart, so I'm using the "
+                                               "screenshot only.)\n"))
+                    except (TypeError, ValueError):
+                        pass
+                    if report:
+                        self.q.put(("sys", f"Strategy score {rep.score:+d}/6\n"))
+                        self._signals(rep.signals)
                 except Exception as e:
                     msg = "took too long" if type(e).__name__ == "TimeoutError" else str(e)
                     self.q.put(("sys", f"(No price data: {msg}. Using the screenshot only.)\n"))

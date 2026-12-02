@@ -55,7 +55,8 @@ NAMED = {
 ALIASES = {
     "GOLD": "XAUUSD", "XAU/USD": "XAUUSD", "SILVER": "XAGUSD", "OIL": "WTI", "CRUDE OIL": "WTI",
     "US OIL": "WTI", "USOIL": "WTI", "BRENT": "BRENT", "UKOIL": "BRENT", "NATURAL GAS": "NATGAS",
-    "NAT GAS": "NATGAS", "COPPER": "COPPER", "PLATINUM": "PLATINUM", "WHEAT": "WHEAT",
+    "NAT GAS": "NATGAS", "XNGUSD": "NATGAS", "XNG/USD": "NATGAS", "NGAS": "NATGAS",
+    "NATURALGAS": "NATGAS", "US NATURAL GAS": "NATGAS", "HENRY HUB": "NATGAS", "COPPER": "COPPER", "PLATINUM": "PLATINUM", "WHEAT": "WHEAT",
     "CORN": "CORN", "COFFEE": "COFFEE", "US 500": "SPX", "US500": "SPX", "S&P 500": "SPX",
     "SPX500": "SPX", "SPX": "SPX", "NASDAQ 100": "NDX", "US TECH 100": "NDX", "NAS100": "NDX",
     "US100": "NDX", "NDX": "NDX", "US30": "DJI", "DOW JONES": "DJI", "WALL STREET": "DJI",
@@ -92,11 +93,16 @@ _EXCH = re.compile(r"\b(NASDAQ|NYSE|AMEX|ARCA|XETR|LSE|TSX|BATS|OTC|FWB|EURONEXT
 _BARE = re.compile(r"(?:^|[\s(|])\$?([A-Z]{1,5}(?:\.[A-Z]{1,2})?)\s+[\d,]+\.\d+")  # "AAPL 231.10"
 
 
+EXACT = {"NG": "NATGAS", "XNG": "NATGAS", "GAS": "NATGAS", "XAU": "XAUUSD", "XAG": "XAGUSD", "CL": "WTI"}
+
+
 def detect(title: str) -> Instrument | None:
     """Return the instrument found in a window title or typed text, or None."""
     if not title:
         return None
     t = title.upper().strip()
+    if t in EXACT:  # a bare platform code typed or read off a chart
+        return _named(EXACT[t])
     prefixed = re.search(r"\b[A-Z]+:([A-Z0-9.!/]+)", t)  # e.g. "OANDA:EURUSD", "CME_MINI:ES1!"
     if prefixed:
         t = prefixed.group(1) + " " + t

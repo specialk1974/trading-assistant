@@ -44,10 +44,15 @@ except Exception as e:
     check("watchlist quotes", False, e)
 
 SEEN = {}
+NG_PRICE = {}
 class Fake:
     has_web_search = False
     def stream(self, system, msgs, on_text, fast=False, **k):
         last = msgs[-1]["content"]
+        if system.startswith("You read trading screenshots"):
+            SEEN["identify"] = last
+            return json.dumps({"symbol": "Natural Gas", "asset_class": "commodity", "timeframe": "1h",
+                               "price": NG_PRICE.get("p"), "platform": "Plus500", "other_instruments": ["Gold"]})
         SEEN["system"], SEEN["last"] = system, last
         time.sleep(0.8)
         if "PROFILE JUST SAVED" in last:
@@ -137,6 +142,33 @@ def s_after_brief():
     shot("05_briefing")
     check("briefing shown", "MARKET MOOD" in chat_text())
     check("briefing got live data", "DAILY BRIEFING REQUEST" in SEEN.get("last", ""), SEEN.get("last", "")[:200])
+    p.symbol.set("XAUUSD")
+    p.run_analysis()
+@step
+def s_natgas_scan():
+    # trader has a gold position, the symbol box says gold and the window title says gold,
+    # but the chart on screen is natural gas
+    try:
+        from assistant import instrument
+        NG_PRICE["p"] = round(strategies.run(instrument.detect("NATGAS"), "1h").last_price, 3)
+    except Exception:
+        NG_PRICE["p"] = 3.2
+    p.symbol.set("XAUUSD")
+    p._last_title = "Gold | Plus500"
+    from PIL import Image
+    import io
+    buf = io.BytesIO()
+    Image.new("RGB", (400, 300), "#131722").save(buf, "JPEG")
+    p._analyse_image(buf.getvalue())
+@step
+def s_natgas_check():
+    shot("06b_natgas_scan")
+    last = SEEN.get("last", "")
+    check("scan reads the chart, not the gold position", "Instrument: NATGAS" in last, last[:120])
+    check("strategies ran on natural gas", '"NG=F"' in last or "NATGAS" in last or "Natural gas" in last, "")
+    check("gold marked as other instrument", "NOT the subject" in last and "Gold" in last, "")
+    check("title passed only as a hint", "trust the chart itself" in SEEN.get("identify", ""), "")
+    check("symbol box switched to natural gas", p.symbol.get() == "NATGAS", p.symbol.get())
     p.symbol.set("XAUUSD")
     p.run_analysis()
 @step

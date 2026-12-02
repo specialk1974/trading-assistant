@@ -72,6 +72,10 @@ strategies to what you see (trend/structure, support-resistance, breakout/retest
 averages, RSI/MACD if shown, candlestick patterns) and combine that with the strategy report.
 Add a "WHAT I SEE ON YOUR CHART" section (2-4 lines) right after the PLAN. If the screenshot and
 the report disagree on price (e.g. CFD vs futures), prefer the screen's prices for the plan and say so.
+Always analyse the instrument on the MAIN CHART (named in the request as MAIN CHART). Open
+positions, orders or watchlist rows in other instruments (e.g. a gold position while a natural gas
+chart is shown) are NOT the subject: never let them change which instrument you analyse; at most
+mention them in one line at the end.
 
 MEMECOINS: When the trader is on a memecoin app (Axiom, pump.fun, FOMO), there is usually no
 strategy report; work from the screenshot. Treat it as extremely high risk. In the PLAN use market
@@ -385,11 +389,18 @@ class Conversation:
     def identify(self, image: bytes, hint: str = "") -> dict:
         """Read symbol / timeframe / price from a screenshot. Not added to the chat history."""
         msg = [{"role": "user", "image": image, "content":
-                "Look at this trading screen. Reply with ONLY a JSON object: "
-                '{"symbol": exact ticker or name shown (e.g. EURUSD, XAUUSD, ESZ2026, AAPL, '
-                '"AAPL 190 C 2026-06-20" for an option), "asset_class": forex|futures|commodity|index|'
-                'stock|option|crypto, "timeframe": chart interval shown (e.g. 5m, 1h, 4h, 1D), '
-                '"price": current price as a number or null, "platform": app name}. '
+                "Look at this trading screen. Identify the instrument of the MAIN CHART only: the one "
+                "whose candles/lines fill the chart area, named in the chart's own title or legend "
+                "(usually top-left of the chart) or the selected/highlighted instrument it belongs to. "
+                "IGNORE open positions, orders, P&L rows, watchlists, tickers and other panels, even if "
+                "they show a different instrument more prominently. Check the price scale matches "
+                "(e.g. natural gas trades around 2-10, gold in the thousands). "
+                "Reply with ONLY a JSON object: "
+                '{"symbol": exact ticker or name of the main chart (e.g. EURUSD, XAUUSD, Natural Gas, '
+                'ESZ2026, AAPL, "AAPL 190 C 2026-06-20" for an option), "asset_class": forex|futures|'
+                'commodity|index|stock|option|crypto, "timeframe": chart interval shown (e.g. 5m, 1h, 4h, '
+                '1D), "price": current price of the main chart as a number or null, "platform": app name, '
+                '"other_instruments": [names of other instruments visible elsewhere, e.g. open positions]}. '
                 "For memecoins use the token ticker as symbol and asset_class crypto, and add "
                 '"market_cap" as text. '
                 "Use null for anything you can't see." + (f" {hint}" if hint else "")}]
